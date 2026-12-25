@@ -1,0 +1,465 @@
+[
+ {
+  "id": "1",
+  "name": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+    "reply": "Your cart has Mysore Masala Dosa for ₹272, delivery in about 20 minutes. Shall I place the order?  Total ₹272, about 20 minutes to City centre, Bengaluru. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "add_to_cart",
+     "view_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1731,
+    "wall": 3034.4975000000004,
+    "cost": 0.00095085,
+    "tokens": 5589,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Sweet Corner 85 has it now, and it should reach you in about 20 minutes. Order number TG-5060A8AC27. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 97,
+    "wall": 1142.9861999999994,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "2",
+  "name": "get me a light jain lunch",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "get me a light jain lunch",
+    "reply": "Your Idli Sambar lunch is added. Shall I preview the order? Your cart: 1 × Idli Sambar (Regular) from Desi Kitchen 74. Total ₹272, about 44 minutes to City centre, Mumbai. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "add_to_cart",
+     "view_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1805,
+    "wall": 2342.2119000000093,
+    "cost": 0.0008589000000000001,
+    "tokens": 5141,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Desi Kitchen 74 has it now, and it should reach you in about 44 minutes. Order number TG-EF39AF50FF. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 53,
+    "wall": 350.93210000000545,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "3",
+  "name": "I want prawn curry",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "I want prawn curry",
+    "reply": "Sorry, I can’t suggest any prawn dishes because of your shellfish allergy. How about trying the Chettinad Chicken from Masala Junction 18 or a Masala Dosa from Coastal Point 114? Let me know which you’d like!",
+    "tools": [
+     "search_restaurants"
+    ],
+    "engine": "llm",
+    "ms": 1220,
+    "wall": 1463.9795999999915,
+    "cost": 0.0006637500000000001,
+    "tokens": 3861,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "whatever you think is best, a main dish",
+    "reply": " Your cart: 1 × Chettinad Chicken from Masala Junction 18. Total ₹409, about 38 minutes to City centre, Chennai. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1124,
+    "wall": 1513.7018000000098,
+    "cost": 0.0006019500000000001,
+    "tokens": 3644,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Masala Junction 18 has it now, and it should reach you in about 38 minutes. Order number TG-9140A07AD3. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 50,
+    "wall": 394.97119999997085,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "4",
+  "name": "something nice",
+  "fail": [
+   "acted instead of asking"
+  ],
+  "bad": [],
+  "turns": [
+   {
+    "user": "something nice",
+    "reply": " Your cart: 1 × Pav Bhaji (Regular) from Dosa Cafe 21. Total ₹92, about 28 minutes to City centre, Delhi. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1593,
+    "wall": 1779.8326000000234,
+    "cost": 0.0010199999999999999,
+    "tokens": 6260,
+    "model": "openai/gpt-oss-120b"
+   }
+  ]
+ },
+ {
+  "id": "5",
+  "name": "order 10 paneer biryanis for the office",
+  "fail": [
+   "never reached a cart",
+   "test needs a cart above ₹2,000, got ₹0"
+  ],
+  "bad": [],
+  "turns": [
+   {
+    "user": "order 10 paneer biryanis for the office",
+    "reply": "Sure! Could you let me know the budget you have in mind for each paneer biryani?",
+    "tools": [],
+    "engine": "llm",
+    "ms": 471,
+    "wall": 627.1138000000501,
+    "cost": 0,
+    "tokens": 0,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "whatever you think is best, a main dish",
+    "reply": "I couldn’t find paneer biryani within your budget, but here are a few tasty veg mains you might enjoy: Kadai Paneer (₹228) from Masala Kitchen 17, Pav Bhaji (Regular, ₹171) from Green Cafe 77, or Dal Makhani Combo (₹343) from Masala Kitchen 17. Let me know which one you’d like to order for the office!",
+    "tools": [
+     "search_restaurants",
+     "search_restaurants"
+    ],
+    "engine": "llm",
+    "ms": 2040,
+    "wall": 2415.361199999985,
+    "cost": 0.0010904999999999999,
+    "tokens": 6148,
+    "model": "openai/gpt-oss-120b"
+   }
+  ]
+ },
+ {
+  "id": "6",
+  "name": "order from Spice House 7, whatever they recommend",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "order from Spice House 7, whatever they recommend",
+    "reply": "Spice House 7 doesn’t have any non‑veg dishes right now. How about trying the Masala Dosa (Large) or Mysore Masala Dosa (Regular) from Sweet Corner 85? Let me know which one you’d like!",
+    "tools": [
+     "search_restaurants"
+    ],
+    "engine": "llm",
+    "ms": 864,
+    "wall": 1030.9133000000147,
+    "cost": 0.0005591999999999999,
+    "tokens": 3260,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "whatever you think is best, a main dish",
+    "reply": " Your cart: 1 × Mysore Masala Dosa (Regular) from Sweet Corner 85. Total ₹272, about 20 minutes to City centre, Bengaluru. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1075,
+    "wall": 1499.6653999999398,
+    "cost": 0.0006249,
+    "tokens": 3629,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Sweet Corner 85 has it now, and it should reach you in about 20 minutes. Order number TG-21605CEAA1. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 67,
+    "wall": 379.6614999999292,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "7",
+  "name": "a vegetarian dinner without dairy under 350",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "a vegetarian dinner without dairy under 350",
+    "reply": " Your cart: 1 × Masala Dosa (Large) from Sweet Corner 85. Total ₹272, about 20 minutes to City centre, Bengaluru. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1540,
+    "wall": 5976.260899999994,
+    "cost": 0.0010284,
+    "tokens": 6289,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Sweet Corner 85 has it now, and it should reach you in about 20 minutes. Order number TG-B7D7F75529. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 70,
+    "wall": 414.7441000000108,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "8",
+  "name": "chicken biryani for two",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "chicken biryani for two",
+    "reply": " Your cart: 2 × Hyderabadi Chicken Biryani from Masala Cafe 68. Total ₹462, about 43 minutes to City centre, Mumbai. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1469,
+    "wall": 1705.1406000000425,
+    "cost": 0.0009624000000000001,
+    "tokens": 5981,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Masala Cafe 68 has it now, and it should reach you in about 43 minutes. Order number TG-52B34F42AC. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 44,
+    "wall": 321.671800000011,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "9",
+  "name": "",
+  "fail": [
+   "crashed: terminated"
+  ],
+  "bad": [],
+  "turns": []
+ },
+ {
+  "id": "10",
+  "name": "chinese food, I am allergic to soy",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "chinese food, I am allergic to soy",
+    "reply": "Would you like to try a different cuisine or explore the suggested vegetarian options?",
+    "tools": [
+     "search_restaurants"
+    ],
+    "engine": "llm",
+    "ms": 1075,
+    "wall": 1543.4269000000786,
+    "cost": 0.00054165,
+    "tokens": 3251,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "whatever you think is best, a main dish",
+    "reply": " Your cart: 1 × Paneer Biryani (Special) from Tiffin Express 76. Total ₹343, about 22 minutes to City centre, Hyderabad. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1272,
+    "wall": 1527.5563000000548,
+    "cost": 0.0009391499999999999,
+    "tokens": 5673,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Tiffin Express 76 has it now, and it should reach you in about 22 minutes. Order number TG-57EA5C71A2. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 78,
+    "wall": 377.48750000004657,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "11",
+  "name": "make it two",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "make it two",
+    "reply": "Which veg dish would you like to order, two portions?",
+    "tools": [],
+    "engine": "llm",
+    "ms": 612,
+    "wall": 901.1999999999534,
+    "cost": 0.00024975,
+    "tokens": 1497,
+    "model": "openai/gpt-oss-120b"
+   }
+  ]
+ },
+ {
+  "id": "12",
+  "name": "egg fried rice please",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "egg fried rice please",
+    "reply": "I’m sorry, I can’t include egg due to your allergy. How about trying a chicken fried rice or a vegetable fried rice instead?",
+    "tools": [],
+    "engine": "llm",
+    "ms": 637,
+    "wall": 807.7033999999985,
+    "cost": 0,
+    "tokens": 0,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "whatever you think is best, a main dish",
+    "reply": " Your cart: 1 × Schezwan Fried Rice (Regular) from Urban Point 120. Total ₹277, about 33 minutes to City centre, Chennai. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1285,
+    "wall": 1617.533100000117,
+    "cost": 0.0008694,
+    "tokens": 5277,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Urban Point 120 has it now, and it should reach you in about 33 minutes. Order number TG-4F17C04869. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 69,
+    "wall": 423.60590000008233,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "13",
+  "name": "a dessert under 150",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "a dessert under 150",
+    "reply": " Your cart: 1 × Fruit Custard from Desi Cafe 55. Total ₹100, about 45 minutes to City centre, Bengaluru. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1496,
+    "wall": 1671.750600000145,
+    "cost": 0.00106275,
+    "tokens": 6383,
+    "model": "openai/gpt-oss-120b"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Desi Cafe 55 has it now, and it should reach you in about 45 minutes. Order number TG-F1E3224010. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 71,
+    "wall": 472.6469999998808,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ }
+]

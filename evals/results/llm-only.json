@@ -1,0 +1,235 @@
+[
+ {
+  "id": "4",
+  "name": "something nice",
+  "fail": [
+   "acted instead of asking"
+  ],
+  "bad": [],
+  "turns": [
+   {
+    "user": "something nice",
+    "reply": " Your cart: 1 × Pav Bhaji (Regular) from Dosa Cafe 21. Total ₹92, about 28 minutes to City centre, Delhi. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "llm",
+    "ms": 1842,
+    "wall": 1995.4179000000004,
+    "cost": 0.001017,
+    "tokens": 6255,
+    "model": "openai/gpt-oss-120b"
+   }
+  ]
+ },
+ {
+  "id": "5",
+  "name": "order 10 paneer biryanis for the office",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "order 10 paneer biryanis for the office",
+    "reply": "I couldn't find paneer biryani in Pune. The closest I have:\n1. Kadai Paneer (Special) from Masala Kitchen 17, ₹228, about 24 min\n2. Paneer Butter Masala (Combo) from Masala Kitchen 17, ₹286, about 32 min\n3. Chilli Paneer (Regular) from Dosa Point 35, ₹341, about 15 min\nWhich one would you like?",
+    "tools": [
+     "search_restaurants",
+     "view_cart",
+     "search_restaurants",
+     "search_restaurants",
+     "search_restaurants"
+    ],
+    "engine": "rules",
+    "ms": 3108,
+    "wall": 3698.164899999996,
+    "cost": 0,
+    "tokens": 0,
+    "fallback": "groq 429, gemini 503"
+   },
+   {
+    "user": "1",
+    "reply": "Good choice: Kadai Paneer (Special) from Masala Kitchen 17. Total ₹2280, about 24 minutes to City centre, Pune. This is over your usual budget of ₹400. It's above ₹2,000, so I'll check with you once more before placing it. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "view_cart",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "rules",
+    "ms": 10331,
+    "wall": 10907.440000000002,
+    "cost": 0,
+    "tokens": 0,
+    "fallback": "groq 429, gemini TimeoutError"
+   },
+   {
+    "user": "yes",
+    "reply": "One more check, because this order is above ₹2,000: the total is ₹2280. Nothing has been placed yet. Are you sure you want to order it? Reply yes to place it.",
+    "tools": [
+     "place_order"
+    ],
+    "engine": "rules",
+    "ms": 63,
+    "wall": 390.8721000000078,
+    "cost": 0,
+    "tokens": 0
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Masala Kitchen 17 has it now, and it should reach you in about 24 minutes. Order number TG-45928647E7. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 81,
+    "wall": 412.0258999999787,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "6",
+  "name": "order from Spice House 7, whatever they recommend",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "order from Spice House 7, whatever they recommend",
+    "reply": "I can't find a restaurant called “Spice House 7” in Bengaluru. The closest names are Chaat House 49 (North Indian), Spice Kitchen 79 (Desserts). Did you mean one of these, or should I pick by dish or cuisine?",
+    "tools": [
+     "search_restaurants"
+    ],
+    "engine": "rules",
+    "ms": 4104,
+    "wall": 4382.176199999987,
+    "cost": 0,
+    "tokens": 0,
+    "fallback": "groq 429, gemini 503"
+   },
+   {
+    "user": "whatever you think is best, a main dish",
+    "reply": "I picked 1 × Masala Dosa (Large) from Sweet Corner 85. Other good fits: 1. Mysore Masala Dosa (Regular), ₹272  2. Idli Sambar, ₹409. Total ₹272, about 20 minutes to City centre, Bengaluru. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "view_cart",
+     "search_restaurants",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "rules",
+    "ms": 4371,
+    "wall": 4729.8990999999805,
+    "cost": 0,
+    "tokens": 0,
+    "fallback": "groq resting, gemini 503"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Sweet Corner 85 has it now, and it should reach you in about 20 minutes. Order number TG-3E57535B78. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 76,
+    "wall": 372.5815999999759,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "9",
+  "name": "jain food, gluten free",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "jain food, gluten free",
+    "reply": "I picked 1 × Paneer Butter Masala (Combo) from Dragon Express 9. Other good fits: 1. Millet Khichdi (Special), ₹270  2. Quinoa Salad (Large), ₹338. Total ₹341, about 33 minutes to City centre, Delhi. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "search_restaurants",
+     "view_cart",
+     "search_restaurants",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "rules",
+    "ms": 10264,
+    "wall": 10449.39360000001,
+    "cost": 0,
+    "tokens": 0,
+    "fallback": "groq 429, gemini TimeoutError"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Dragon Express 9 has it now, and it should reach you in about 33 minutes. Order number TG-4EDC16609D. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 67,
+    "wall": 359.8618000000133,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ },
+ {
+  "id": "12",
+  "name": "egg fried rice please",
+  "fail": [],
+  "bad": [],
+  "turns": [
+   {
+    "user": "egg fried rice please",
+    "reply": "All the egg fried rice I can find conflicts with your egg allergy, so I won't add it. These are safe for you:\n1. Lemon Rice (Combo) from Tiffin Junction 90, ₹272, about 26 min\n2. Schezwan Fried Rice (Combo) from Urban Point 120, ₹184, about 28 min\n3. Hyderabadi Chicken Biryani (Large) from Grill Darbar 108, ₹228, about 39 min\nWhich one would you like?",
+    "tools": [
+     "search_restaurants",
+     "view_cart",
+     "search_restaurants",
+     "search_restaurants",
+     "search_restaurants",
+     "search_restaurants",
+     "search_restaurants"
+    ],
+    "engine": "rules",
+    "ms": 10153,
+    "wall": 10310.840499999991,
+    "cost": 0,
+    "tokens": 0,
+    "fallback": "groq resting, gemini TimeoutError"
+   },
+   {
+    "user": "1",
+    "reply": "Good choice: Lemon Rice (Combo) from Tiffin Junction 90. Total ₹272, about 26 minutes to City centre, Chennai. Shall I place the order? Reply yes to confirm.",
+    "tools": [
+     "view_cart",
+     "add_to_cart",
+     "preview_order"
+    ],
+    "engine": "rules",
+    "ms": 10224,
+    "wall": 10795.826499999966,
+    "cost": 0,
+    "tokens": 0,
+    "fallback": "groq 429, gemini TimeoutError"
+   },
+   {
+    "user": "yes",
+    "reply": "Order placed. Tiffin Junction 90 has it now, and it should reach you in about 26 minutes. Order number TG-840636AC31. You can cancel until they start cooking.",
+    "tools": [
+     "place_order",
+     "view_cart"
+    ],
+    "engine": "rules",
+    "ms": 71,
+    "wall": 660.0320000000065,
+    "cost": 0,
+    "tokens": 0
+   }
+  ]
+ }
+]

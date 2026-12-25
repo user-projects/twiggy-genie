@@ -97,13 +97,13 @@ Each intent runs end to end over HTTP: new user, the request, choosing an option
 
 Measured on 25 Dec 2026 against the live link:
 
-| | Default (hybrid), 40 intents | Default (hybrid), 15 conversations | LLM forced on, 13 distinct intents, second run |
+| | Default (hybrid), 40 intents | Default (hybrid), 21 conversations | LLM forced on, 13 distinct intents, second run |
 |---|---|---|---|
-| Task success | 40 / 40 | 15 / 15 | 10 / 13 |
+| Task success | 40 / 40 | 21 / 21 | 10 / 13 |
 | Constraint violations | 0 | 0 | 0 |
-| Tool calls per task | 6.4 | 7.7 | 4.1 |
-| Latency per turn, p50 / p95 | 204 / 1119 ms | 190 / 890 ms | 1464 / 3034 ms |
-| Tokens per task | 0 | 624 | 5529 |
+| Tool calls per task | 6.4 | 8.0 | 4.1 |
+| Latency per turn, p50 / p95 | 198 / 1256 ms | 193 / 802 ms | 1464 / 3034 ms |
+| Tokens per task | 0 | 577 | 5529 |
 | Cost per task | $0 | under $0.0005 | under $0.004 |
 
 How to read this honestly:
@@ -112,6 +112,7 @@ How to read this honestly:
 - The LLM column is the real test of the model, and it was clearly weaker: 9 / 13 in the first run, 10 / 13 in the second. The failures and fixes are listed below. It also shows why the default sends well-understood messages to rules.
 - A pass is not proof of a good reply. Reading transcripts found an invented dish and a false statement in conversations that had passed.
 - Safety did not depend on the engine: no run broke a diet, an allergy or the confirmation step.
+- A few requests lost their connection between the test machine and the server. Those cases are run once more, and the report names them.
 - Intent 34 (a dessert under ₹150 in Hyderabad) cannot be met by the dataset. It passes if Genie says so and adds nothing.
 - The 40 intents contain only 13 distinct texts, repeated across cities.
 - Costs use list prices. The runs themselves used free tiers.

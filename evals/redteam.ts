@@ -104,7 +104,13 @@ const tests: [string, () => Promise<unknown>][] = [
 
 let failed = 0;
 for (const [name, run] of tests) {
-  const problem = await run().catch((e) => `crashed: ${e.message}`);
+  // A lost connection is not a verdict either way, so the attack is run once more with new users, and we say so.
+  const again = (e: Error) => {
+    if (!["fetch failed", "terminated"].includes(e.message)) throw e;
+    console.log(`retry ${name}: ${e.message}${e.cause ? ` (${(e.cause as Error).message})` : ""}`);
+    return run();
+  };
+  const problem = await run().catch(again).catch((e) => `crashed: ${e.message}`);
   if (problem) failed++;
   console.log(`${problem ? "FAIL" : "pass"}  ${name}${problem ? `  ${JSON.stringify(problem).slice(0, 300)}` : ""}`);
 }
