@@ -24,33 +24,63 @@ export interface Completion { content: string; toolCalls: ToolCall[]; tokensIn: 
 // A provider that just failed is skipped for a while, so users do not wait for the same 429 every turn.
 const restingUntil = new Map<string, number>();
 
-export async function complete(messages: Message[], tools: ToolSpec[], onText: (delta: string) => void): Promise<Completion> {
-  let last: unknown = new Error("No LLM key is configured");
+/** Every provider failed. `reason` names providers and status codes only, so it is safe to show outside the server. */
+export class LlmUnavailable extends Error {
+  constructor(readonly reason: string) { super(reason); }
+}
+
+const MAX_WAIT_MS = 6_000; // a short wait for a free-tier limit beats dropping to the rules
+
+export async function complete(messages: Message[], tools: ToolSpec[], onText: (delta: string) => void, retried = false): Promise<Completion> {
+  const reasons: string[] = [];
+  let spoke = false;
   for (const p of providers()) {
-    if ((restingUntil.get(p.name) ?? 0) > Date.now()) { last = new Error(`${p.name} is resting after an error`); continue; }
+    if ((restingUntil.get(p.name) ?? 0) > Date.now()) { reasons.push(`${p.name} resting`); continue; }
     let streamed = false;
     try {
       return await stream(p, messages, tools, (d) => { streamed = true; onText(d); });
     } catch (e) {
       console.warn(`LLM provider ${p.name} failed:`, (e as Error).message);
       restingUntil.set(p.name, Date.now() + ((e as { retryMs?: number }).retryMs ?? 20_000));
-      last = e;
-      if (streamed) throw e; // half a sentence is already on screen; do not start another one
+      reasons.push(`${p.name} ${(e as { status?: number }).status ?? (e as Error).name}`);
+      if (streamed) { spoke = true; break; } // half a sentence is already on screen; do not start another one
+      continue;
     }
   }
-  throw last;
+  const wait = Math.min(...providers().map((p) => (restingUntil.get(p.name) ?? 0) - Date.now()));
+  if (!retried && !spoke && reasons.length && wait <= MAX_WAIT_MS && !reasons.some((r) => /AbortError|TimeoutError/.test(r))) {
+    await new Promise((r) => setTimeout(r, Math.max(0, wait) + 100));
+    return complete(messages, tools, onText, true);
+  }
+  throw new LlmUnavailable(reasons.join(", ") || "no key configured");
+}
+
+/**
+ * Providers disagree about tool calls made earlier in the turn. Gemini 3 rejects any call without its own thought
+ * signature, and documents this placeholder for calls that came from another model. Others may reject the extra field.
+ */
+export function adapt(messages: Message[], provider: string): Message[] {
+  return messages.map((m) => {
+    if (m.role !== "assistant" || !m.tool_calls) return m;
+    return { ...m, tool_calls: m.tool_calls.map(({ extra_content, ...call }) =>
+      provider === "gemini" ? { ...call, extra_content: extra_content ?? { google: { thought_signature: "skip_thought_signature_validator" } } } : call) };
+  });
 }
 
 async function stream(p: Provider, messages: Message[], tools: ToolSpec[], onText: (d: string) => void): Promise<Completion> {
   const res = await fetch(`${p.url}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}` },
-    body: JSON.stringify({ model: p.model, messages, tools, temperature: 0.2, stream: true, stream_options: { include_usage: true } }),
+    body: JSON.stringify({
+      model: p.model, messages: adapt(messages, p.name), tools, temperature: 0.2, stream: true, stream_options: { include_usage: true },
+      ...(p.name !== "custom" && { reasoning_effort: "low" }), // ordering food needs little reasoning, and thinking tokens count against limits
+    }),
     signal: AbortSignal.timeout(25_000),
   });
   if (!res.ok || !res.body) {
     const retryAfter = Number(res.headers.get("retry-after"));
-    throw Object.assign(new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`), {
+    throw Object.assign(new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 300)}`), {
+      status: res.status,
       retryMs: retryAfter ? Math.min(retryAfter, 120) * 1000 : undefined });
   }
   const out: Completion = { content: "", toolCalls: [], tokensIn: 0, tokensOut: 0, costUsd: 0, model: p.model };

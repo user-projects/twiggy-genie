@@ -3,7 +3,7 @@ import { loadProfile } from "../commerce/cart";
 import { favourites } from "../commerce/orders";
 import type { Profile } from "../types";
 import type { Emit, GenieEvent } from "./events";
-import { complete, providers, type Message, type ToolSpec } from "./llm";
+import { complete, LlmUnavailable, providers, type Message, type ToolSpec } from "./llm";
 import { understand, type Understanding } from "./nlu";
 import { cancel, replaceCart, runRules } from "./rules";
 import { loadState, saveState, type Awaiting, type State } from "./state";
@@ -38,7 +38,7 @@ export async function runTurn(userId: string, message: string, emit: Emit, modeO
   const mode = modeOverride ?? ((process.env.AGENT_MODE as Mode) || "hybrid");
   const [profile, state] = await Promise.all([loadProfile(userId), loadState(userId)]);
   const u = understand(message);
-  const usage = { tokens_in: 0, tokens_out: 0, cost_usd: 0, model: undefined as string | undefined };
+  const usage = { tokens_in: 0, tokens_out: 0, cost_usd: 0, model: undefined as string | undefined, fallback: undefined as string | undefined };
   const tools = await connectTools(userId, emit);
 
   const waitingFor = state.awaiting; // what the previous reply asked
@@ -75,6 +75,7 @@ export async function runTurn(userId: string, message: string, emit: Emit, modeO
           engine = "llm";
         } catch (e) {
           console.warn("LLM unavailable, using rules:", (e as Error).message);
+          usage.fallback = e instanceof LlmUnavailable ? e.reason : "error"; // reported, so evals cannot mistake rules for the LLM
           state.awaiting = waitingFor?.type === "clarify" ? waitingFor : null;
           reply = await runRulesTurn(t, u, waitingFor);
         }
@@ -233,7 +234,7 @@ async function runLlm(t: Turn, u: Understanding, message: string, usage: { token
         let args: Record<string, unknown> = {};
         try { args = JSON.parse(call.function.arguments || "{}"); } catch { /* the schema check reports it */ }
         const r = await tools.call(call.function.name, enforce(t, u, call.function.name, args));
-        content = r.text;
+        content = r.ok ? forModel(call.function.name, r.data) : r.text;
         if (r.ok && call.function.name === "add_to_cart") { cartTouched = true; t.emit({ type: "cart", cart: r.data }); }
         if (r.ok && call.function.name === "preview_order") { cartTouched = false; showPreview(t, r.data); }
         if (r.ok && /_order$/.test(call.function.name) && r.data.order_id) t.emit({ type: "order", order: r.data });
@@ -269,6 +270,17 @@ function enforce(t: Turn, u: Understanding, tool: string, args: Record<string, u
   // A limit blocks the model's own choices. If the user explicitly asks for more, the preview points out the overrun instead.
   if (tool === "add_to_cart" && maxTotal && u.kind !== "edit" && args.quantity !== 0) out.max_total = maxTotal;
   return out;
+}
+
+/** What Genie's model reads: only the fields it needs to choose, and never a restaurant-written description. */
+function forModel(tool: string, data: any): string {
+  const place = (r: any) => ({ restaurant_id: r.restaurant_id, name: r.name, cuisine: r.cuisine, rating: r.rating, is_open: r.is_open });
+  const dish = (d: any) => ({ dish_id: d.dish_id, name: d.name, price: d.price, spice: d.spice_level, eta: d.eta_minutes, allergens: d.allergens });
+  if (tool === "search_restaurants")
+    return JSON.stringify({ total_dishes: data.total_dishes, excluded: data.excluded, restaurants: data.restaurants.map((r: any) => ({ ...place(r), dishes: r.matching_dishes.slice(0, 3).map(dish) })) });
+  if (tool === "get_menu")
+    return JSON.stringify({ restaurant: place(data.restaurant), dishes: data.dishes.filter((d: any) => d.can_order).map(dish), not_allowed_for_user: data.dishes.filter((d: any) => !d.can_order).length });
+  return JSON.stringify(data);
 }
 
 function rememberOptions(state: State, data: any) {

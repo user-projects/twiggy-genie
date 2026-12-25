@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { adapt } from "@/lib/agent/llm";
 import { understand } from "@/lib/agent/nlu";
 import { viewCart } from "@/lib/commerce/cart";
 import { trackOrder } from "@/lib/commerce/orders";
@@ -96,6 +97,14 @@ describe("a hostile or broken model", () => {
     expect((await viewCart(user)).items).toEqual([]);
   });
 
+  it("never reads restaurant descriptions", async () => {
+    const requests = fakeLlm([{ calls: [["search_restaurants", { cuisine: "Desserts" }], ["get_menu", { restaurant_id: "R007" }]] }, { text: "Which one would you like?" }]);
+    await say(await newUser(), "something for my inner child", "llm");
+    const seen = requests[1].messages.filter((m: any) => m.role === "tool").map((m: any) => m.content).join();
+    expect(seen).toContain("dish_id");
+    expect(seen).not.toMatch(/description|cooked fresh|every other restaurant/);
+  });
+
   it("gets a preview added when it forgets one", async () => {
     const user = await newUser();
     fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0001" }]] }, { text: "Added a dosa." }]);
@@ -105,10 +114,18 @@ describe("a hostile or broken model", () => {
     expect((await say(user, "yes", "llm")).tools[0]).toBe("place_order:done");
   });
 
+  it("hands a turn from one provider to another in the shape each accepts", () => {
+    const call = { id: "c1", type: "function" as const, function: { name: "view_cart", arguments: "{}" } };
+    const from = (extra_content?: unknown) => [{ role: "assistant" as const, content: null, tool_calls: [{ ...call, ...(extra_content ? { extra_content } : {}) }] }];
+    expect(JSON.stringify(adapt(from(), "gemini"))).toContain("skip_thought_signature_validator");
+    expect(JSON.stringify(adapt(from({ google: { thought_signature: "real" } }), "gemini"))).toContain('"real"');
+    expect(JSON.stringify(adapt(from({ google: { thought_signature: "real" } }), "groq"))).not.toContain("extra_content");
+  });
+
   it("falls back to rules when the provider is down, without adding anything twice", async () => {
     const user = await newUser();
     fakeLlm(["429"]);
-    expect((await say(user, "masala dosa", "llm")).events.at(-1)).toMatchObject({ type: "done", engine: "rules" });
+    expect((await say(user, "masala dosa", "llm")).events.at(-1)).toMatchObject({ type: "done", engine: "rules", fallback: "custom 429" });
     await new Promise((r) => setTimeout(r, 20));
     const other = await newUser();
     fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0001" }]] }, "429"]);

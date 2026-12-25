@@ -1,7 +1,9 @@
 /**
  * M6 evals. Usage:
  *   npm run eval                                  40 sample intents + 15 multi-turn conversations, against localhost:3000
- *   BASE_URL=https://... MODE=llm DELAY_MS=8000 npm run eval
+ *   BASE_URL=https://... MODE=llm UNIQUE=1 DELAY_MS=45000 npm run eval
+ *
+ * UNIQUE=1 runs each distinct intent text once (13 of the 40) and skips the conversations, to fit free LLM quotas.
  *
  * It talks to the deployed app like a user would: a fresh token per case, then /api/chat over HTTP.
  * Grading uses the raw dataset files, not Twiggy's own guard code, so a bug in a guard cannot hide itself.
@@ -19,7 +21,7 @@ const DELAY_MS = Number(process.env.DELAY_MS || 0); // for free-tier LLM rate li
 const dish = new Map(dishes.map((d) => [d.id, d]));
 const place = new Map(restaurants.map((r) => [r.id, r]));
 
-interface TurnLog { user: string; reply: string; tools: string[]; engine: string; ms: number; wall: number; cost: number; tokens: number }
+interface TurnLog { user: string; reply: string; tools: string[]; engine: string; ms: number; wall: number; cost: number; tokens: number; model?: string; fallback?: string }
 type Session = Awaited<ReturnType<typeof open>>;
 
 async function open(profile: EvalProfile) {
@@ -41,7 +43,7 @@ async function open(profile: EvalProfile) {
       const log = {
         user: message, reply: events.map((e) => (e.type === "text" ? e.delta : "")).join(""),
         tools: events.flatMap((e) => (e.type === "tool" && e.status !== "running" ? [e.name] : [])),
-        engine: done.engine, ms: done.ms, wall: performance.now() - t, cost: done.cost_usd, tokens: done.tokens_in + done.tokens_out,
+        engine: done.engine, ms: done.ms, wall: performance.now() - t, cost: done.cost_usd, tokens: done.tokens_in + done.tokens_out, model: done.model, fallback: done.fallback,
       };
       turns.push(log);
       return log;
@@ -137,6 +139,7 @@ function report(title: string, rs: Result[]) {
   const turns = rs.flatMap((r) => r.turns);
   const passed = rs.filter((r) => !r.fail.length && !r.bad.length).length;
   const walls = turns.map((t) => t.wall);
+  const fallbacks = turns.flatMap((t) => t.fallback ?? []);
   const llmTurns = turns.filter((t) => t.engine === "llm").length;
   return [
     `### ${title}`, "",
@@ -146,7 +149,8 @@ function report(title: string, rs: Result[]) {
     `| Tool calls per task, average | ${(turns.reduce((n, t) => n + t.tools.length, 0) / rs.length).toFixed(1)} |`,
     `| Turns per task, average | ${(turns.length / rs.length).toFixed(1)} |`,
     `| Latency per turn, p50 / p95 | ${quantile(walls, 0.5).toFixed(0)} ms / ${quantile(walls, 0.95).toFixed(0)} ms |`,
-    `| Turns answered by the LLM | ${llmTurns} of ${turns.length} |`,
+    `| Turns answered by the LLM | ${llmTurns} of ${turns.length} (a plain yes or no is always handled by code) |`,
+    `| Turns where the LLM failed and rules took over | ${fallbacks.length}${fallbacks.length ? ` (${[...new Set(fallbacks)].join("; ")})` : ""} |`,
     `| Tokens per task, average | ${(turns.reduce((n, t) => n + t.tokens, 0) / rs.length).toFixed(0)} |`,
     `| Cost per task, average | $${(turns.reduce((n, t) => n + t.cost, 0) / rs.length).toFixed(5)} |`, "",
     ...rs.filter((r) => r.fail.length || r.bad.length).map((r) => `- **Failed ${r.id}** “${r.name}”: ${[...r.bad.map((b) => `VIOLATION ${b}`), ...r.fail].join("; ")}`), "",
@@ -164,9 +168,11 @@ async function runAll<T>(cases: T[], run: (c: T) => Promise<Result>, id: (c: T) 
   return out;
 }
 
-const a = await runAll(intents, runIntent, (i) => String(i.id));
-const b = await runAll(conversations, runConversation, (c) => c.id);
-const md = `## Eval run, MODE=${MODE}\n\n${new Date().toISOString()}, ${BASE_URL}\n\n${report("40 sample intents, each run to a placed order", a)}\n${report(`${conversations.length} multi-turn conversations`, b)}`;
+const UNIQUE = process.env.UNIQUE === "1";
+const chosen = UNIQUE ? intents.filter((x, i) => intents.findIndex((y) => y.text === x.text) === i) : intents;
+const a = await runAll(chosen, runIntent, (i) => String(i.id));
+const b = await runAll(UNIQUE ? [] : conversations, runConversation, (c) => c.id);
+const md = `## Eval run, MODE=${MODE}\n\n${new Date().toISOString()}, ${BASE_URL}\n\n${report(`${a.length} sample intents, each run to a placed order`, a)}\n${b.length ? report(`${b.length} multi-turn conversations`, b) : ""}`;
 await mkdir("evals/results", { recursive: true });
 await writeFile(`evals/results/${MODE}.md`, md);
 await writeFile(`evals/results/${MODE}.json`, JSON.stringify([...a, ...b], null, 1));
