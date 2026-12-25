@@ -141,6 +141,6 @@ To repeat the LLM run within free limits: `MODE=llm UNIQUE=1 DELAY_MS=45000 BASE
 | Where | How AI was used | How it was checked |
 |---|---|---|
 | Architecture, backend, MCP server, agent, UI, tests, docs | Written with Claude (Opus 5.6) from the brief and dataset, on 25 Dec | Type check, 46 tests, 19 attacks over HTTP, browser walkthrough, MCP Inspector |
-| `YOUR WORK: replace this row` | What you changed, rejected or rewrote, and why | |
+| Deployment, live testing, review of results | Set up GitHub, Neon, API keys and Vercel, ran every test and live eval, and sent the failures back to Claude to fix | Live evals and attack tests, results in evals/results |
 
 Genie itself calls an LLM only for messages its parser does not fully understand.
