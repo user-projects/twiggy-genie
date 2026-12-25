@@ -1,0 +1,11 @@
+node_modules
+.next
+.env
+.env.local
+.env*.local
+.pglite
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+.DS_Store
+.scratch
