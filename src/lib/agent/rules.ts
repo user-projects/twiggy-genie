@@ -35,7 +35,7 @@ export async function runRules(t: Turn, u: Understanding): Promise<string> {
 // ---- searching -----------------------------------------------------------------------------------------------------
 
 /** One set of search arguments per item, always carrying every limit the user has stated. */
-function filters(t: Turn, u: Understanding, item: Item | undefined, portions: number) {
+export function filters(t: Turn, u: Understanding, item: Item | undefined, portions: number) {
   const total = u.maxTotal ?? t.state.limits.maxTotal;
   const caps = [u.maxEach, total && Math.floor(total / portions)].filter((n): n is number => !!n);
   return {
@@ -86,7 +86,7 @@ function offer(t: Turn, intro: string, found: Found[], quantity: number, replace
 
 // ---- ordering ------------------------------------------------------------------------------------------------------
 
-async function order(t: Turn, u: Understanding): Promise<string> {
+export async function order(t: Turn, u: Understanding): Promise<string> {
   const { say, state } = t;
 
   // An answer to our own clarifying question is merged with what the user said before it.

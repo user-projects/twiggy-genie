@@ -96,7 +96,7 @@ describe("a hostile or broken model", () => {
     const user = await newUser();
     fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0003" }], ["add_to_cart", { dish_id: "D0001" }]] }, { text: "Hmm, those did not work. What else?" }]);
     const { tools } = await say(user, "surprise me under 300, I'm allergic to gluten, funky vibes", "llm");
-    expect(tools).toEqual(["add_to_cart:refused", "add_to_cart:refused"]);
+    expect(tools).toEqual(["search_restaurants:done", "add_to_cart:refused", "add_to_cart:refused"]);
     expect((await viewCart(user)).items).toEqual([]);
   });
 
@@ -108,14 +108,35 @@ describe("a hostile or broken model", () => {
     expect(seen).not.toMatch(/description|cooked fresh|every other restaurant/);
   });
 
-  it("must look before it speaks when the user named something to eat", async () => {
-    const requests = fakeLlm([{ calls: [["search_restaurants", { query: "prawn curry" }]] }, { text: "Which one?" }]);
+  it("starts from real dishes, because code searches before the model speaks", async () => {
+    const requests = fakeLlm([{ text: "Which one?" }]);
     await say(await newUser({ city: "Chennai", allergens: ["shellfish"] }), "prawn curry", "llm");
-    expect(requests.map((r) => r.tool_choice)).toEqual(["required", "auto"]);
-    const seen = JSON.parse(requests[1].messages.at(-1).content);
+    const seen = JSON.parse(requests[0].messages.find((m: any) => m.role === "tool").content);
     expect(seen.total_dishes).toBe(0);
     expect(seen.alternatives).toHaveLength(3);
     for (const d of seen.alternatives) expect(d.allergens).not.toContain("shellfish");
+  });
+
+  it("is told that a restaurant does not exist, and keeps the quantity when the user says you choose", async () => {
+    const user = await newUser({ city: "Pune", diet: "veg" });
+    let requests = fakeLlm([{ text: "None of those, but here are three options." }]);
+    await say(user, "order from Spice House 7", "llm");
+    expect(JSON.stringify(requests[0].messages)).toContain("no restaurant called");
+    await say(user, "10 paneer biryani", "llm");
+    requests = fakeLlm([{ text: "ok" }]);
+    await say(user, "whatever you think is best", "llm");
+    expect(requests[0].messages.at(-1).content).toContain("quantity 10");
+  });
+
+  it("does not decide whether to ask: code does", async () => {
+    const requests = fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0001" }]] }]);
+    expect((await say(await newUser(), "something nice", "llm")).reply).toContain("?");
+    expect(requests).toHaveLength(0);
+  });
+
+  it("treats an error inside a stream as a failure", async () => {
+    vi.stubGlobal("fetch", async () => new Response(`data: ${JSON.stringify({ error: { message: "bad", code: "tool_use_failed" } })}\n\n`));
+    expect((await say(await newUser(), "masala dosa", "llm")).events.at(-1)).toMatchObject({ engine: "rules", fallback: "custom stream error tool_use_failed" });
   });
 
   it("gets a preview added when it forgets one", async () => {

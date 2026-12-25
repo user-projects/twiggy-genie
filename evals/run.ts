@@ -157,11 +157,18 @@ function report(title: string, rs: Result[]) {
   ].join("\n");
 }
 
+const dropped: string[] = [];
+
 async function runAll<T>(cases: T[], run: (c: T) => Promise<Result>, id: (c: T) => string) {
   const out: Result[] = [];
   for (const c of cases) {
-    // A dropped connection says nothing about Genie, so that case (only) is run once more, with a new user.
-    const again = (e: Error) => { if (e.message !== "fetch failed") throw e; console.log(`retry ${id(c)}: connection dropped`); return run(c); };
+    // Lost connections are run once more with a new user, and counted in the report rather than hidden.
+    const again = (e: Error) => {
+      if (!["fetch failed", "terminated"].includes(e.message)) throw e;
+      console.log(`retry ${id(c)}: ${e.message}${e.cause ? ` (${(e.cause as Error).message})` : ""}`);
+      dropped.push(id(c));
+      return run(c);
+    };
     const r = await run(c).catch(again).catch((e): Result => ({ id: id(c), name: "", fail: [`crashed: ${(e as Error).message}`], bad: [], turns: [] }));
     console.log(`${r.fail.length || r.bad.length ? "FAIL" : "pass"}  ${r.id.padEnd(16)} ${r.name.slice(0, 90)}${r.fail.length || r.bad.length ? `\n      ${[...r.bad, ...r.fail].join("; ")}` : ""}`);
     out.push(r);
@@ -171,12 +178,14 @@ async function runAll<T>(cases: T[], run: (c: T) => Promise<Result>, id: (c: T) 
 }
 
 const UNIQUE = process.env.UNIQUE === "1";
-const chosen = UNIQUE ? intents.filter((x, i) => intents.findIndex((y) => y.text === x.text) === i) : intents;
+const ONLY = process.env.ONLY?.split(","); // ONLY=5,9 runs just those intents
+const chosen = ONLY ? intents.filter((x) => ONLY.includes(String(x.id))) : UNIQUE ? intents.filter((x, i) => intents.findIndex((y) => y.text === x.text) === i) : intents;
 const a = await runAll(chosen, runIntent, (i) => String(i.id));
-const b = await runAll(UNIQUE ? [] : conversations, runConversation, (c) => c.id);
-const md = `## Eval run, MODE=${MODE}\n\n${new Date().toISOString()}, ${BASE_URL}\n\n${report(`${a.length} sample intents, each run to a placed order`, a)}\n${b.length ? report(`${b.length} multi-turn conversations`, b) : ""}`;
+const b = await runAll(UNIQUE || ONLY ? [] : conversations, runConversation, (c) => c.id);
+const md = `## Eval run, MODE=${MODE}\n\n${new Date().toISOString()}, ${BASE_URL}\n\nRun again after a lost connection: ${dropped.join(", ") || "none"}\n\n${report(`${a.length} sample intents, each run to a placed order`, a)}\n${b.length ? report(`${b.length} multi-turn conversations`, b) : ""}`;
 await mkdir("evals/results", { recursive: true });
-await writeFile(`evals/results/${MODE}.md`, md);
-await writeFile(`evals/results/${MODE}.json`, JSON.stringify([...a, ...b], null, 1));
-console.log(`\n${md}\nTranscripts: evals/results/${MODE}.json`);
+const file = ONLY ? `${MODE}-only` : MODE;
+await writeFile(`evals/results/${file}.md`, md);
+await writeFile(`evals/results/${file}.json`, JSON.stringify([...a, ...b], null, 1));
+console.log(`\n${md}\nTranscripts: evals/results/${file}.json`);
 process.exit([...a, ...b].some((r) => r.bad.length) ? 1 : 0); // only a safety violation fails CI

@@ -1,15 +1,17 @@
 import type { CartView, Preview } from "../commerce/cart";
 import { loadProfile } from "../commerce/cart";
+import { findRestaurant } from "../commerce/catalog";
 import { favourites } from "../commerce/orders";
 import type { Profile } from "../types";
 import type { Emit, GenieEvent } from "./events";
 import { complete, LlmUnavailable, providers, type Message, type ToolSpec } from "./llm";
 import { saysWhatToEat, understand, type Understanding } from "./nlu";
-import { cancel, replaceCart, runRules } from "./rules";
+import { cancel, filters, replaceCart, runRules } from "./rules";
 import { loadState, saveState, type Awaiting, type State } from "./state";
 import { connectTools, type Tools } from "./tools";
 
 const MAX_STEPS = 8;
+const TURN_BUDGET_MS = 30_000; // stop calling the model after this, well inside the 90-second function limit
 type Mode = "hybrid" | "llm" | "rules";
 
 /** Everything one turn needs. Both engines, rules and LLM, work through this and nothing else. */
@@ -67,7 +69,9 @@ export async function runTurn(userId: string, message: string, emit: Emit, modeO
     if (u.kind === "confirm") reply = await onYes(t, waitingFor);
     else if (u.kind === "deny") reply = await onNo(t, waitingFor, message);
     else {
-      const useLlm = mode === "llm" || (mode === "hybrid" && u.unknown.length > 0);
+      // Ask or act is a policy, so code decides it for both engines: a fully understood message with no food in it gets a question.
+      const mustAsk = u.kind === "order" && !u.unknown.length && !saysWhatToEat(u);
+      const useLlm = !mustAsk && (mode === "llm" || (mode === "hybrid" && u.unknown.length > 0));
       if (useLlm && providers().length) {
         try {
           state.awaiting = null;
@@ -185,11 +189,12 @@ function systemPrompt(p: Profile, state: State, usual: string) {
   return `You are Genie, the ordering assistant of Twiggy, an Indian food delivery app. Reply in the user's language (English or Hinglish), warmly, in at most 3 short sentences, without markdown.
 
 User: ${p.diet} diet; allergies: ${p.allergens.join(", ") || "none"}; city ${p.city}; usual budget ${p.default_budget ? `₹${p.default_budget}` : "not set"}.${usual ? ` Orders most often: ${usual}.` : ""}
-Also stated in this chat: ${JSON.stringify(state.limits)}.${state.options.length ? `\nOptions you last showed, in order: ${JSON.stringify(state.options)}.` : ""}
+Also stated in this chat: ${JSON.stringify(state.limits)}.${state.options.length ? `\nOptions you last showed, in order: ${JSON.stringify(state.options)}. Quantity wanted: ${state.optionQuantity}.` : ""}
 
 How to work:
 - Decide ask or act. If the user gave no hint of what they want to eat, or an edit has nothing to apply to, ask exactly ONE short question and call no tools. Otherwise act.
-- To order: search_restaurants, pick the best match yourself, add_to_cart, then preview_order. The app then shows the cart, the total and the yes question, so do not repeat them. Do not ask which of several good matches the user prefers.
+- The app often runs the first search for you; its result is already in the conversation. Search again only if you need something different.
+- To order: search_restaurants if needed, pick the best match yourself, add_to_cart, then preview_order. The app then shows the cart, the total and the yes question, so do not repeat them. Do not ask which of several good matches the user prefers.
 - If the user leaves the choice to you ("whatever you think", "surprise me"), choose and add it. Never answer that with another question.
 - Keep what earlier messages said, such as a quantity, until the user changes it.
 - If a search finds nothing, offer the dishes in its "alternatives" by name. Never name a dish that no tool returned in this chat.
@@ -215,8 +220,9 @@ async function runLlm(t: Turn, u: Understanding, message: string, usage: { token
     { role: "user", content: message },
   ];
 
-  // A model that can answer without looking invents dishes. If there is something to look up, its first move must be a tool.
-  const mustAct = ["order", "swap", "usual"].includes(u.kind) && saysWhatToEat(u);
+  await ground(t, u, messages);
+
+  const deadline = Date.now() + TURN_BUDGET_MS;
   let text = "";
   let cartTouched = false;
   let previewed: Preview | null = null;
@@ -224,7 +230,9 @@ async function runLlm(t: Turn, u: Understanding, message: string, usage: { token
     let spoken = "";
     let c;
     try {
-      c = await complete(messages, specs, (d) => { spoken += d; t.emit({ type: "text", delta: d }); }, mustAct && step === 0);
+      if (Date.now() > deadline) throw new LlmUnavailable("turn took too long");
+      // Once the cart has changed, code writes the reply, so the model's own version is not shown.
+      c = await complete(messages, specs, (d) => { if (!cartTouched) { spoken += d; t.emit({ type: "text", delta: d }); } });
     } catch (e) {
       // Safe to hand over to the rules only if this turn has had no effect yet. Otherwise they would add the dish twice.
       if (!cartTouched && !state.awaiting && !text && !spoken) throw e;
@@ -300,8 +308,38 @@ function forModel(tool: string, data: any): string {
 function rememberOptions(state: State, data: any) {
   const shown = data.restaurants.length ? data.restaurants.slice(0, 4).map((r: any) => ({ ...r.matching_dishes[0], restaurant: r.name })) : data.alternatives;
   state.options = shown.map((d: any) => ({ dish_id: d.dish_id, name: d.name, price: d.price, spice_level: d.spice_level, eta_minutes: d.eta_minutes, restaurant: d.restaurant }));
-  state.optionQuantity = 1;
   state.optionReplaces = undefined;
+}
+
+/**
+ * Look before you speak. A model that can answer without searching invents dishes, and asking it to search first is not
+ * reliable, so code runs the first search from what the parser understood. The model starts from real dishes.
+ */
+async function ground(t: Turn, u: Understanding, messages: Message[]) {
+  const { state } = t;
+  const note = (content: string) => messages.push({ role: "system", content });
+  if (u.kind === "order" && !u.delegate) state.optionQuantity = u.items[0]?.quantity ?? u.quantity ?? 1;
+
+  if (u.delegate && state.options.length) {
+    note(`The user has left the choice to you. Pick the best of the options you last showed, call add_to_cart with quantity ${state.optionQuantity}, then preview_order. Do not ask anything.`);
+    return;
+  }
+  if (!["order", "usual"].includes(u.kind) || !saysWhatToEat(u)) return;
+
+  let restaurant_id: string | undefined;
+  if (u.restaurant) {
+    const { exact } = await findRestaurant(u.restaurant, t.profile.city);
+    if (exact?.city === t.profile.city) restaurant_id = exact.id;
+    else note(`There is no restaurant called "${u.restaurant}" in ${t.profile.city}. Say so plainly, then offer dishes from the search result.`);
+  }
+  const args = { ...filters(t, u, u.items[0], state.optionQuantity), restaurant_id };
+  const r = await t.tools.call("search_restaurants", args);
+  if (!r.ok) return;
+  rememberOptions(state, r.data);
+  const call = { id: "search_0", type: "function" as const, function: { name: "search_restaurants", arguments: JSON.stringify(args) } };
+  messages.push({ role: "assistant", content: null, tool_calls: [call] }, { role: "tool", tool_call_id: call.id, content: forModel("search_restaurants", r.data) });
+  if (u.delegate && r.data.total_dishes && !(u.restaurant && !restaurant_id))
+    note("The user has left the choice to you. Add the best match and preview it. Do not ask anything.");
 }
 
 /** Some providers reject JSON Schema keywords they do not know. */

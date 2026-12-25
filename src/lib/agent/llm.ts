@@ -31,14 +31,14 @@ export class LlmUnavailable extends Error {
 
 const MAX_WAIT_MS = 6_000; // a short wait for a free-tier limit beats dropping to the rules
 
-export async function complete(messages: Message[], tools: ToolSpec[], onText: (delta: string) => void, mustAct = false, retried = false): Promise<Completion> {
+export async function complete(messages: Message[], tools: ToolSpec[], onText: (delta: string) => void, retried = false): Promise<Completion> {
   const reasons: string[] = [];
   let spoke = false;
   for (const p of providers()) {
     if ((restingUntil.get(p.name) ?? 0) > Date.now()) { reasons.push(`${p.name} resting`); continue; }
     let streamed = false;
     try {
-      return await stream(p, messages, tools, (d) => { streamed = true; onText(d); }, mustAct);
+      return await stream(p, messages, tools, (d) => { streamed = true; onText(d); });
     } catch (e) {
       console.warn(`LLM provider ${p.name} failed:`, (e as Error).message);
       restingUntil.set(p.name, Date.now() + ((e as { retryMs?: number }).retryMs ?? 20_000));
@@ -50,7 +50,7 @@ export async function complete(messages: Message[], tools: ToolSpec[], onText: (
   const wait = Math.min(...providers().map((p) => (restingUntil.get(p.name) ?? 0) - Date.now()));
   if (!retried && !spoke && reasons.length && wait <= MAX_WAIT_MS && !reasons.some((r) => /AbortError|TimeoutError/.test(r))) {
     await new Promise((r) => setTimeout(r, Math.max(0, wait) + 100));
-    return complete(messages, tools, onText, mustAct, true);
+    return complete(messages, tools, onText, true);
   }
   throw new LlmUnavailable(reasons.join(", ") || "no key configured");
 }
@@ -67,12 +67,12 @@ export function adapt(messages: Message[], provider: string): Message[] {
   });
 }
 
-async function stream(p: Provider, messages: Message[], tools: ToolSpec[], onText: (d: string) => void, mustAct: boolean): Promise<Completion> {
+async function stream(p: Provider, messages: Message[], tools: ToolSpec[], onText: (d: string) => void): Promise<Completion> {
   const res = await fetch(`${p.url}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}` },
     body: JSON.stringify({
-      model: p.model, messages: adapt(messages, p.name), tools, temperature: 0.2, tool_choice: mustAct ? "required" : "auto", stream: true, stream_options: { include_usage: true },
+      model: p.model, messages: adapt(messages, p.name), tools, temperature: 0.2, stream: true, stream_options: { include_usage: true },
       ...(p.name !== "custom" && { reasoning_effort: "low" }), // ordering food needs little reasoning, and thinking tokens count against limits
     }),
     signal: AbortSignal.timeout(10_000),
@@ -95,6 +95,8 @@ async function stream(p: Provider, messages: Message[], tools: ToolSpec[], onTex
       const payload = line.slice(5).trim();
       if (!payload || payload === "[DONE]") continue;
       const data = JSON.parse(payload);
+      // Some providers report a failure inside a stream that began with HTTP 200.
+      if (data.error) throw Object.assign(new Error(JSON.stringify(data.error).slice(0, 300)), { status: `stream error ${data.error.code ?? ""}`.trim(), retryMs: 0 }); // a bad reply, not an overloaded provider
       const usage = data.usage ?? data.x_groq?.usage;
       if (usage) { out.tokensIn = usage.prompt_tokens ?? 0; out.tokensOut = usage.completion_tokens ?? 0; }
       const delta = data.choices?.[0]?.delta;
