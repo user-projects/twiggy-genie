@@ -6,18 +6,28 @@ export type Message =
   | { role: "tool"; tool_call_id: string; content: string };
 export interface ToolSpec { type: "function"; function: { name: string; description?: string; parameters: unknown } }
 
-interface Provider { name: string; url: string; key: string; model: string; usdIn: number; usdOut: number }
+interface Provider { id: string; name: string; url: string; key: string; model: string }
 
-/** Prices are USD per million tokens and only feed the eval report. Override them if your model costs something else. */
+/** Free tiers count requests per model, so each provider lists more than one, best first. */
 export function providers(): Provider[] {
   const e = process.env;
-  const all: Record<string, Provider> = {
-    groq: { name: "groq", url: "https://api.groq.com/openai/v1", key: e.GROQ_API_KEY ?? "", model: e.GROQ_MODEL || "openai/gpt-oss-120b", usdIn: Number(e.GROQ_USD_IN ?? 0.15), usdOut: Number(e.GROQ_USD_OUT ?? 0.6) },
-    gemini: { name: "gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", key: e.GEMINI_API_KEY ?? "", model: e.GEMINI_MODEL || "gemini-3.8-flash", usdIn: Number(e.GEMINI_USD_IN ?? 0.3), usdOut: Number(e.GEMINI_USD_OUT ?? 2.5) },
-    custom: { name: "custom", url: e.LLM_BASE_URL ?? "", key: e.LLM_API_KEY ?? "", model: e.LLM_MODEL ?? "", usdIn: Number(e.LLM_USD_IN ?? 0), usdOut: Number(e.LLM_USD_OUT ?? 0) },
+  const all: Record<string, { url?: string; key?: string; models: string }> = {
+    groq: { url: "https://api.groq.com/openai/v1", key: e.GROQ_API_KEY, models: e.GROQ_MODEL || "openai/gpt-oss-120b,openai/gpt-oss-20b" },
+    gemini: { url: "https://generativelanguage.googleapis.com/v1beta/openai", key: e.GEMINI_API_KEY, models: e.GEMINI_MODEL || "gemini-3.5-flash-lite,gemini-3.8-flash" },
+    custom: { url: e.LLM_BASE_URL, key: e.LLM_API_KEY, models: e.LLM_MODEL || "" },
   };
-  return (e.LLM_ORDER || "groq,gemini,custom").split(",").map((n) => all[n.trim()]).filter((p) => p?.key && p.url);
+  return (e.LLM_ORDER || "groq,gemini,custom").split(",").flatMap((n) => {
+    const p = all[n.trim()];
+    if (!p?.key || !p.url) return [];
+    return p.models.split(",").map((m) => m.trim()).filter(Boolean)
+      .map((model) => ({ id: `${n.trim()}/${model.split("/").pop()}`, name: n.trim(), url: p.url!, key: p.key!, model }));
+  });
 }
+
+/** List price in USD per million tokens, input and output, checked December 2026. Only feeds the eval report. */
+const PRICES: Record<string, [number, number]> = {
+  "openai/gpt-oss-120b": [0.33, 0.71], "openai/gpt-oss-20b": [0.17, 0.36], "gemini-3.5-flash-lite": [0.3, 2.5], "gemini-3.8-flash": [0.75, 3.75],
+};
 
 export interface Completion { content: string; toolCalls: ToolCall[]; tokensIn: number; tokensOut: number; costUsd: number; model: string }
 
@@ -35,19 +45,19 @@ export async function complete(messages: Message[], tools: ToolSpec[], onText: (
   const reasons: string[] = [];
   let spoke = false;
   for (const p of providers()) {
-    if ((restingUntil.get(p.name) ?? 0) > Date.now()) { reasons.push(`${p.name} resting`); continue; }
+    if ((restingUntil.get(p.id) ?? 0) > Date.now()) { reasons.push(`${p.id} resting`); continue; }
     let streamed = false;
     try {
       return await stream(p, messages, tools, (d) => { streamed = true; onText(d); });
     } catch (e) {
-      console.warn(`LLM provider ${p.name} failed:`, (e as Error).message);
-      restingUntil.set(p.name, Date.now() + ((e as { retryMs?: number }).retryMs ?? 20_000));
-      reasons.push(`${p.name} ${(e as { status?: number }).status ?? (e as Error).name}`);
+      console.warn(`LLM ${p.id} failed:`, (e as Error).message);
+      restingUntil.set(p.id, Date.now() + ((e as { retryMs?: number }).retryMs ?? 60_000));
+      reasons.push(`${p.id} ${(e as { status?: number }).status ?? (e as Error).name}`);
       if (streamed) { spoke = true; break; } // half a sentence is already on screen; do not start another one
       continue;
     }
   }
-  const wait = Math.min(...providers().map((p) => (restingUntil.get(p.name) ?? 0) - Date.now()));
+  const wait = Math.min(...providers().map((p) => (restingUntil.get(p.id) ?? 0) - Date.now()));
   if (!retried && !spoke && reasons.length && wait <= MAX_WAIT_MS && !reasons.some((r) => /AbortError|TimeoutError/.test(r))) {
     await new Promise((r) => setTimeout(r, Math.max(0, wait) + 100));
     return complete(messages, tools, onText, true);
@@ -75,7 +85,7 @@ async function stream(p: Provider, messages: Message[], tools: ToolSpec[], onTex
       model: p.model, messages: adapt(messages, p.name), tools, temperature: 0.2, stream: true, stream_options: { include_usage: true },
       ...(p.name !== "custom" && { reasoning_effort: "low" }), // ordering food needs little reasoning, and thinking tokens count against limits
     }),
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(7_000),
   });
   if (!res.ok || !res.body) {
     const retryAfter = Number(res.headers.get("retry-after"));
@@ -113,6 +123,7 @@ async function stream(p: Provider, messages: Message[], tools: ToolSpec[], onTex
     }
   }
   out.toolCalls = out.toolCalls.filter((c) => c?.function.name);
-  out.costUsd = (out.tokensIn * p.usdIn + out.tokensOut * p.usdOut) / 1e6;
+  const [usdIn, usdOut] = PRICES[p.model] ?? [0, 0];
+  out.costUsd = (out.tokensIn * usdIn + out.tokensOut * usdOut) / 1e6;
   return out;
 }

@@ -270,6 +270,10 @@ async function runLlm(t: Turn, u: Understanding, message: string, usage: { token
   if (cartTouched && !state.awaiting) {
     const cart: CartView = (await tools.call("view_cart")).data;
     if (cart.items.length) add(await t.preview(describeCart(t, cart)));
+  } else if (u.kind === "question" && !previewed) {
+    // An answer about the cart is followed by the preview, so the next "yes" clearly answers something.
+    const cart: CartView = (await tools.call("view_cart")).data;
+    if (cart.items.length) add(await t.preview(describeCart(t, cart)));
   } else if (previewed) add(`${describeCart(t, previewed)} ${previewText(t, previewed)}`);
   if (/\border (has been |is |was )?(now )?(successfully )?(placed|confirmed)\b/i.test(text) && !/\b(not|n't|nothing)\b/i.test(text)) add("To be clear, nothing has been ordered yet.");
   if (!text.trim()) add("I lost my train of thought. Could you say that again?");

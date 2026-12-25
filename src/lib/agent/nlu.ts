@@ -12,7 +12,7 @@ import type { Course, Cuisine, Diet } from "../types";
  */
 export type Kind =
   | "order" | "confirm" | "deny" | "pick" | "edit" | "swap" | "remove" | "clear" | "show_cart" | "checkout"
-  | "track" | "cancel" | "usual" | "menu" | "question" | "greet" | "thanks" | "help";
+  | "track" | "cancel" | "usual" | "menu" | "browse" | "another" | "address" | "question" | "greet" | "thanks" | "help";
 
 export interface Item { quantity: number | null; words: string[] }
 
@@ -20,7 +20,9 @@ export interface Understanding {
   kind: Kind;
   items: Item[];
   quantity: number | null; // a number not tied to a dish: "make it two", "for two"
-  delta: boolean; // "one more" rather than "make it one"
+  delta: boolean; // relative change: "one more" (+1), "remove one" (-1)
+  cheaper: boolean; // "anything cheaper?"
+  repeat: boolean; // the last order again, rather than the most frequent dish
   cuisine?: Cuisine; course?: Course; light: boolean;
   minSpice?: number; maxSpice?: number; relativeSpice?: "less" | "more";
   maxTotal?: number; maxEach?: number; maxEta?: number; minRating?: number;
@@ -45,6 +47,9 @@ const NUMBERS: Record<string, number> = {
 const NUM = `(\\d{1,3}|${Object.keys(NUMBERS).join("|")}|do)`;
 const toNum = (s: string) => (s === "do" ? 2 : NUMBERS[s] ?? Number(s));
 
+const USUAL = /\b(usual|same as (?:last time|before|yesterday)|same (?:thing |order )?again|(?:the )?same order|re-?order|repeat|order again|(?:last|previous) order|wahi)\b/;
+const QUANTITY_WORDS = /\b(quantity|qty|portions?|plates?)\b/;
+
 const FILLER = new Set(
   ("a an the some something anything any food foods dish dishes item items order orders get give me my i we us our im am is are be was it its this that these those them they he she want wants wanna would like need have has having can could you your please pls plz kindly for of to in on at with from and or but so then just really very too also now today tonight here there where what which who whatever thing things stuff " +
   "good nice tasty yummy delicious great best top rated rating recommend recommended suggest eat eating hungry craving feel feeling mood up office team party family friend friends everyone people person home kid kids arrives arrive arriving delivered deliver delivery reach reaches come comes make makes made made add put find show see let lets go do does did dont not no yes ok okay hey hi hello genie twiggy plate plates portion portions serving servings piece pieces one ones all same place restaurant restaurants nearby near around about option options user more less than time ready much many how per each quantity total price cost worth rs inr rupee rupees budget only bit little kind type style allergy allergic allergies " +
@@ -68,7 +73,7 @@ const CONFIRM = /^(yes+|yep|yeah|yup|ya|y|haan+|han|ha|haan ji|ji haan|ji|ok(ay)
 const DENY = /^(no+|nope|nah|nahi+n?|na|cancel( it| that)?|stop|wait|hold on|not now|not yet|leave it|never ?mind|rehne do|mat karo|don'?t( order| place( it)?)?)([ ,]*(thanks|thank you|please|not now|wait|cancel( it)?|don'?t( order| place( it)?)?|rehne do))*$/;
 
 export function understand(input: string): Understanding {
-  const u: Understanding = { kind: "order", items: [], quantity: null, delta: false, light: false, allergens: [], excludeWords: [], additive: false, delegate: false, hinglish: false, unknown: [] };
+  const u: Understanding = { kind: "order", items: [], quantity: null, delta: false, cheaper: false, repeat: false, light: false, allergens: [], excludeWords: [], additive: false, delegate: false, hinglish: false, unknown: [] };
   let s = ` ${input.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'").replace(/(\d),(\d{3})\b/g, "$1$2").replace(/[!?.;:"()]+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim()} `;
   const whole = s.trim();
   u.hinglish = HINGLISH.test(whole);
@@ -87,11 +92,15 @@ export function understand(input: string): Understanding {
   if (/^(hi+|hello|hey+|namaste|namaskar|good (morning|afternoon|evening))( genie| there)?$/.test(whole)) return { ...u, kind: "greet" };
   if (/^(thanks?|thank you|thx|shukriya|dhanyavad|great|cool|nice)( a lot| so much| genie| bhai)?$/.test(whole)) return { ...u, kind: "thanks" };
   if (/^(help|what can you do|how does this work)$/.test(whole)) return { ...u, kind: "help" };
-  const pick = whole.match(/^(?:i'?ll take |i want |give me |go with |the |option |number |no )*(\d|first|1st|second|2nd|third|3rd|fourth|last|pehla|pehli|dusra|dusri|teesra)(?: one| option| wala| wali)?(?: please)?$/);
+  const pick = whole.match(/^(?:i'?ll take |i want |give me |go with |add |order |the |option |number |no )*(\d|first|1st|second|2nd|third|3rd|fourth|last|pehla|pehli|dusra|dusri|teesra)(?: one| option| wala| wali)?(?: please)?$/);
   if (pick) {
     const n: Record<string, number> = { first: 1, "1st": 1, pehla: 1, pehli: 1, second: 2, "2nd": 2, dusra: 2, dusri: 2, third: 3, "3rd": 3, teesra: 3, fourth: 4, last: -1 };
     return { ...u, kind: "pick", pick: n[pick[1]] ?? Number(pick[1]) };
   }
+
+  // Genie cannot change the address, so it must never pretend to, or read "to 221B Baker Street" as a dish.
+  if (/\b(deliver|send|ship|drop)(ed)?\s+(it |this |that |them |my order |the order |the food |food )?to\s+(?!me\b|home\b|my home\b|us\b)/.test(whole) || /\b(change|update|set|new|different|wrong|edit)\b.*\baddress\b/.test(whole))
+    return { ...u, kind: "address" };
 
   // Limits first: they matter most, and their numbers must not be mistaken for quantities.
   take(/\b(?:in|within|under|less than|max|arrives? in|by)?\s*half an hour\b/, () => (u.maxEta = 30));
@@ -127,14 +136,21 @@ export function understand(input: string): Understanding {
 
   // What kind of message is it?
   const has = (re: RegExp) => re.test(whole);
-  if (has(/\b(usual|same as (last time|before|yesterday)|reorder|order again|last order again|wahi)\b/)) { u.kind = "usual"; take(/\b(usual|same as (last time|before|yesterday)|reorder|order again|last order again|wahi)\b/); }
+  if (has(USUAL)) { u.kind = "usual"; u.repeat = !/\busual\b/.test(whole); take(USUAL); take(/\b(again|last|previous|repeat)\b/); }
   else if (has(/\b(track|order status|status of|kab (aayega|ayega|aaega))\b|\bwhere('s| is| are)\b.*\b(order|food|it)\b|\b(order|khana) kaha?n?\b|\bhow (long|far)\b/)) return { ...u, kind: "track" };
-  else if (has(/\bcancel\b/)) return { ...u, kind: "cancel" };
-  else if (has(/\b(clear|empty|reset)\b.*\b(cart|basket|everything|all)\b|\bstart (over|again|fresh)\b/)) return { ...u, kind: "clear" };
+  else if (has(/\bcancel\b/)) {
+    // "cancel the egg ones" is about the cart; "cancel my order" is about the order.
+    const words = tokenize(whole).filter((w) => LEXICON.has(w));
+    return words.length ? { ...u, kind: "remove", items: [{ quantity: null, words }] } : { ...u, kind: "cancel" };
+  }
+  else if (has(/\b(clear|empty|reset|remove|delete)\b.*\b(cart|basket|everything|all)\b|\bstart (over|again|fresh)\b/)) return { ...u, kind: "clear" };
   else if (has(/\b(show|view|see|check|what'?s in|whats in|open)\b.*\b(cart|basket)\b|^(my )?cart$/)) return { ...u, kind: "show_cart" };
+  else if (has(/\b(cheaper|less expensive|lower price|kam price|sasta wala)\b/)) { u.kind = "another"; u.cheaper = true; take(/\b(cheaper|less expensive|lower price|kam price|sasta wala)\b/); take(/\bis there\b/); }
+  else if (has(/\b(something|anything|someone|show me) (else|different|similar|other)\b|\b(other|more|different) (options?|choices?|dishes)\b|\bkuch aur\b/) && !u.allergens.length) { u.kind = "another"; take(/\b(else|different|similar|other|more)\b/); take(/\b(choices?)\b/); }
+  else if (has(/\b(restaurants?|places|joints|outlets)\b/) && has(/\b(which|what|show|list|any|best|top|open|near|nearby)\b/) && !u.restaurant) { u.kind = "browse"; take(/\b(places|joints|outlets|open|list)\b/); take(/\bopen\b/); }
   else if (has(/\bmenu\b/)) { u.kind = "menu"; take(/\bmenu\b/); }
   else if (has(/\b(remove|delete|take out|hatao|hata do|nikal do|nikalo)\b/)) { u.kind = "remove"; take(/\b(remove|delete|take out|hatao|hata do|nikal do|nikalo)\b/); }
-  else if (has(/\b(swap|replace|switch|change|instead|badal)\b/)) u.kind = "swap";
+  else if (has(/\b(swap|replace|switch|change|instead|badal)\b/) && !has(QUANTITY_WORDS)) u.kind = "swap";
   else if (has(/^(checkout|check out|preview|preview (the |my )?order|that'?s (all|it)|bas itna hi|order (this|now|it now)|place (the |my )?order)( please| now)?$/)) return { ...u, kind: "checkout" };
 
   if (u.kind === "order" && /^(how|why|is it|is this|are they|does|what is|what'?s|which|when)\b/.test(whole)) return { ...u, kind: "question", unknown: [whole] };
@@ -176,6 +192,21 @@ export function understand(input: string): Understanding {
     u.swapFrom = words(from);
     if (qty) { u.kind = "edit"; u.quantity = toNum(qty[1]); if (u.swapFrom.length) u.items = [{ quantity: null, words: u.swapFrom }]; return u; }
     s = x ? ` ${x[2]} ` : y ? ` ${y[1]} ` : s.replace(/\b(swap|replace|switch|change|badal)\b/, " ");
+  }
+
+  // "increase quantity to 3", "reduce it by 1", "one less", "remove one idli".
+  if (["order", "remove"].includes(u.kind)) {
+    const words = (t = "") => tokenize(t).filter((w) => LEXICON.has(w));
+    const edit = (quantity: number, delta: boolean, w: string[]): Understanding => ({ ...u, kind: "edit", quantity, delta, items: w.length ? [{ quantity: null, words: w }] : [] });
+    const change = s.match(new RegExp(`\\b(increase|raise|bump|reduce|decrease|lower|change|set|make)\\b(.*?)\\b(to|by)\\s+${NUM}\\b`));
+    if (change && (QUANTITY_WORDS.test(whole) || /reduce|decrease|lower|increase|raise|bump/.test(change[1]))) {
+      const n = toNum(change[4]);
+      return change[3] === "to" ? edit(n, false, words(change[2])) : edit(/reduce|decrease|lower/.test(change[1]) ? -n : n, true, words(change[2]));
+    }
+    const less = s.match(new RegExp(`^\\s*(?:make it )?${NUM} (?:less|fewer|kam)\\s*(.*)$`));
+    if (less) return edit(-toNum(less[1]), true, words(less[2]));
+    const one = u.kind === "remove" && s.match(new RegExp(`^[\\s,]*(?:actually|no|please|ok)?[\\s,]*${NUM} (?!one)(.*)$`));
+    if (one && !/\ball\b/.test(whole)) return edit(-toNum(one[1]), true, words(one[2]));
   }
 
   // Quantity edits: "make it two", "one more", "double it", "do kar do", "make the dosa 3".

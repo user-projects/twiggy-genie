@@ -13,6 +13,11 @@ describe("understand", () => {
     ["make it two", { kind: "edit", quantity: 2, delta: false }],
     ["one more", { kind: "edit", quantity: 1, delta: true }],
     ["biryani for 4 under ₹1,000", { quantity: 4, maxTotal: 1000 }],
+    ["remove one idli", { kind: "edit", quantity: -1, delta: true }], ["reduce it by 2", { kind: "edit", quantity: -2, delta: true }],
+    ["increase quantity to 3", { kind: "edit", quantity: 3, delta: false }], ["cancel the egg ones", { kind: "remove" }], ["cancel my order", { kind: "cancel" }],
+    ["deliver it to 221B Baker Street", { kind: "address" }], ["biryani delivered to me in 40 minutes", { kind: "order", maxEta: 40 }],
+    ["anything cheaper?", { kind: "another", cheaper: true, unknown: [] }], ["show me the menu of Chaat Hub 1", { kind: "menu", restaurant: "chaat hub 1" }],
+    ["order the same again", { kind: "usual", repeat: true }], ["my usual", { kind: "usual", repeat: false }],
     ["yes", { kind: "confirm" }], ["haan kar do", { kind: "confirm" }],
     ["yes but make it two", { kind: "edit" }], ["yes and add a rasmalai", { kind: "order" }],
   ])("%s", (text, expected) => expect(understand(text)).toMatchObject(expected));
@@ -39,9 +44,11 @@ describe("conversation, rules engine", () => {
     const user = await newUser();
     expect((await say(user, "yes")).tools).not.toContain("place_order:done");
     await say(user, "masala dosa");
-    await say(user, "how spicy is it?"); // the preview is no longer the last thing asked
+    await say(user, "change my address"); // the preview is no longer the last thing asked
     const r = await say(user, "yes");
     expect(r.tools).toEqual(["view_cart:done", "preview_order:done"]);
+    expect((await say(user, "how spicy is it?")).reply).toContain("Shall I place the order?"); // asked again
+    expect((await say(user, "yes")).tools[0]).toBe("place_order:done");
   });
 
   it("asks one question when there is nothing to act on", async () => {
@@ -136,7 +143,7 @@ describe("a hostile or broken model", () => {
 
   it("treats an error inside a stream as a failure", async () => {
     vi.stubGlobal("fetch", async () => new Response(`data: ${JSON.stringify({ error: { message: "bad", code: "tool_use_failed" } })}\n\n`));
-    expect((await say(await newUser(), "masala dosa", "llm")).events.at(-1)).toMatchObject({ engine: "rules", fallback: "custom stream error tool_use_failed" });
+    expect((await say(await newUser(), "masala dosa", "llm")).events.at(-1)).toMatchObject({ engine: "rules", fallback: "custom/fake stream error tool_use_failed" });
   });
 
   it("gets a preview added when it forgets one", async () => {
@@ -156,10 +163,18 @@ describe("a hostile or broken model", () => {
     expect(JSON.stringify(adapt(from({ google: { thought_signature: "real" } }), "groq"))).not.toContain("extra_content");
   });
 
+  it("tries the next model when one is out of quota", async () => {
+    process.env.LLM_MODEL = "small-quota,spare";
+    const requests = fakeLlm(["429", { text: "Which one?" }]);
+    const last = (await say(await newUser(), "something for a rainy evening", "llm")).events.at(-1);
+    expect(requests.map((r) => r.model)).toEqual(["small-quota", "spare"]);
+    expect(last).toMatchObject({ engine: "llm", model: "spare" });
+  });
+
   it("falls back to rules when the provider is down, without adding anything twice", async () => {
     const user = await newUser();
     fakeLlm(["429"]);
-    expect((await say(user, "masala dosa", "llm")).events.at(-1)).toMatchObject({ type: "done", engine: "rules", fallback: "custom 429" });
+    expect((await say(user, "masala dosa", "llm")).events.at(-1)).toMatchObject({ type: "done", engine: "rules", fallback: "custom/fake 429" });
     await new Promise((r) => setTimeout(r, 20));
     const other = await newUser();
     fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0001" }]] }, "429"]);

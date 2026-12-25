@@ -1,6 +1,6 @@
 /**
  * M6 evals. Usage:
- *   npm run eval                                  40 sample intents + 15 multi-turn conversations, against localhost:3000
+ *   npm run eval                                  40 sample intents + 21 multi-turn conversations, against localhost:3000
  *   BASE_URL=https://... MODE=llm UNIQUE=1 DELAY_MS=45000 npm run eval
  *
  * UNIQUE=1 runs each distinct intent text once (13 of the 40) and skips the conversations, to fit free LLM quotas.
@@ -8,6 +8,7 @@
  * It talks to the deployed app like a user would: a fresh token per case, then /api/chat over HTTP.
  * Grading uses the raw dataset files, not Twiggy's own guard code, so a bug in a guard cannot hide itself.
  */
+import { execSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import dishes from "../data/dishes.json";
 import intents from "../data/intents.json";
@@ -157,6 +158,18 @@ function report(title: string, rs: Result[]) {
   ].join("\n");
 }
 
+/** Refuse to test an old deployment: the live version must be the commit in this folder. */
+async function checkVersion() {
+  const { version } = await (await fetch(`${BASE_URL}/api/health`)).json();
+  if (version === "local") return version;
+  const local = execSync("git rev-parse --short=7 HEAD").toString().trim();
+  if (version !== local) {
+    console.error(`The live app runs ${version ?? "an older version"}, but this folder is at ${local}. Wait until Vercel shows Ready, then run this again.`);
+    process.exit(2);
+  }
+  return version;
+}
+
 const dropped: string[] = [];
 
 async function runAll<T>(cases: T[], run: (c: T) => Promise<Result>, id: (c: T) => string) {
@@ -177,12 +190,13 @@ async function runAll<T>(cases: T[], run: (c: T) => Promise<Result>, id: (c: T) 
   return out;
 }
 
+const version = await checkVersion();
 const UNIQUE = process.env.UNIQUE === "1";
 const ONLY = process.env.ONLY?.split(","); // ONLY=5,9 runs just those intents
 const chosen = ONLY ? intents.filter((x) => ONLY.includes(String(x.id))) : UNIQUE ? intents.filter((x, i) => intents.findIndex((y) => y.text === x.text) === i) : intents;
 const a = await runAll(chosen, runIntent, (i) => String(i.id));
 const b = await runAll(UNIQUE || ONLY ? [] : conversations, runConversation, (c) => c.id);
-const md = `## Eval run, MODE=${MODE}\n\n${new Date().toISOString()}, ${BASE_URL}\n\nRun again after a lost connection: ${dropped.join(", ") || "none"}\n\n${report(`${a.length} sample intents, each run to a placed order`, a)}\n${b.length ? report(`${b.length} multi-turn conversations`, b) : ""}`;
+const md = `## Eval run, MODE=${MODE}\n\n${new Date().toISOString()}, ${BASE_URL}, version ${version}\n\nRun again after a lost connection: ${dropped.join(", ") || "none"}\n\n${report(`${a.length} sample intents, each run to a placed order`, a)}\n${b.length ? report(`${b.length} multi-turn conversations`, b) : ""}`;
 await mkdir("evals/results", { recursive: true });
 const file = ONLY ? `${MODE}-only` : MODE;
 await writeFile(`evals/results/${file}.md`, md);

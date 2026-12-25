@@ -18,11 +18,13 @@ export interface State {
   optionQuantity: number;
   optionReplaces?: string; // the dish these options are alternatives to
   limits: { allergens: string[]; diet?: Diet; maxTotal?: number }; // stated in chat; allergens and diet last all conversation
+  lastAsk?: Understanding; // the last food request, so "something else" means something else of that kind
+  shown: string[]; // dish names already suggested for it
   lastDishId?: string;
   lastOrderId?: string;
 }
 
-export const emptyState = (): State => ({ history: [], awaiting: null, options: [], optionQuantity: 1, limits: { allergens: [] } });
+export const emptyState = (): State => ({ history: [], awaiting: null, options: [], optionQuantity: 1, shown: [], limits: { allergens: [] } });
 
 export async function loadState(userId: string): Promise<State> {
   const [row] = await query<{ state: State }>("SELECT state FROM conversations WHERE user_id = $1", [userId]);

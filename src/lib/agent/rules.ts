@@ -1,4 +1,4 @@
-import type { CartView } from "../commerce/cart";
+import { MAX_PER_DISH, type CartView } from "../commerce/cart";
 import { findRestaurant } from "../commerce/catalog";
 import { BASE_DISHES, baseName, dishTag } from "../commerce/dish-tags";
 import { favourites } from "../commerce/orders";
@@ -28,6 +28,11 @@ export async function runRules(t: Turn, u: Understanding): Promise<string> {
     case "swap": return swap(t, u);
     case "usual": return usual(t, u);
     case "question": return question(t);
+    case "menu": return menu(t, u);
+    case "browse": return browse(t, u);
+    case "another": return another(t, u);
+    case "address":
+      return `I can't change the address from chat, so nobody can redirect your food with a message. Open Profile to edit it. Right now I deliver to ${t.profile.address}.`;
     default: return order(t, u);
   }
 }
@@ -75,8 +80,9 @@ const variety = (found: Found[], n = 3) => {
 const strip = ({ dish_id, name, price, spice_level, eta_minutes, restaurant }: Option): Option => ({ dish_id, name, price, spice_level, eta_minutes, restaurant });
 const line = (o: Option) => `${o.name} from ${o.restaurant}, ₹${o.price}, about ${o.eta_minutes} min`;
 
-function offer(t: Turn, intro: string, found: Found[], quantity: number, replaces?: string) {
-  const options = variety(found).map(strip);
+function offer(t: Turn, intro: string, found: Found[], quantity: number, replaces?: string, count = 3) {
+  const options = variety(found, count).map(strip);
+  t.state.shown.push(...options.map((o) => baseName(o.name)));
   t.state.options = options;
   t.state.optionQuantity = quantity;
   t.state.optionReplaces = replaces;
@@ -94,6 +100,9 @@ export async function order(t: Turn, u: Understanding): Promise<string> {
     const p = state.awaiting.partial;
     u = { ...p, ...Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined && v !== null && v !== false && !(Array.isArray(v) && !v.length))) } as Understanding;
   }
+
+  const tooMany = [u.quantity, ...u.items.map((i) => i.quantity)].find((n) => n !== null && (n < 1 || n > MAX_PER_DISH));
+  if (tooMany !== undefined) return `I can order from 1 to ${MAX_PER_DISH} of a dish at a time, not ${tooMany}. How many would you like?`;
 
   if (u.unknown.length && !u.items.length && !u.cuisine && !u.course && !u.restaurant)
     return say(`I couldn't match “${u.unknown.slice(0, 3).join(" ")}” to anything on Twiggy menus. What kind of food would you like? We have South Indian, North Indian, Chinese, biryani, street food, healthy bowls, seafood and desserts.`,
@@ -120,6 +129,8 @@ export async function order(t: Turn, u: Understanding): Promise<string> {
     restaurantId = exact.id;
   }
 
+  t.state.lastAsk = u;
+  t.state.shown = [];
   const items: (Item | undefined)[] = u.items.length ? u.items : [undefined];
   const qty = (i?: Item) => i?.quantity ?? u.quantity ?? 1;
   const portions = items.reduce((n, i) => n + qty(i), 0);
@@ -171,6 +182,7 @@ export async function order(t: Turn, u: Understanding): Promise<string> {
 
   const alternatives = chosen.length === 1 ? variety(perItem[0].filter((f) => baseName(f.name) !== baseName(chosen[0].name)), 2).map(strip) : [];
   t.state.options = alternatives;
+  t.state.shown.push(...chosen.map((c) => baseName(c.name)), ...alternatives.map((o) => baseName(o.name)));
   t.state.optionQuantity = qty(items[0]);
   t.state.optionReplaces = chosen[0].dish_id;
   const others = alternatives.length ? ` ${say("Other good fits", "Aur options")}: ${alternatives.map((o, i) => `${i + 1}. ${o.name}, ₹${o.price}`).join("  ")}.` : "";
@@ -272,7 +284,9 @@ async function edit(t: Turn, u: Understanding): Promise<string> {
   }
   const lines = target(t, cart, u.items[0]?.words);
   if (lines.length !== 1) return `Which dish should I change: ${(lines.length ? lines : cart.items).map((i) => i.name).join(" or ")}?`;
-  const quantity = u.delta ? lines[0].quantity + u.quantity! : u.quantity!;
+  const quantity = Math.max(0, u.delta ? lines[0].quantity + u.quantity! : u.quantity!);
+  if (quantity > MAX_PER_DISH) return `I can order at most ${MAX_PER_DISH} of a dish at a time. Your cart still has ${lines[0].quantity} × ${lines[0].name}.`;
+  if (quantity === 0) return remove(t, { ...u, items: [{ quantity: null, words: tokenize(lines[0].name) }] });
   const r = await t.tools.call("add_to_cart", { dish_id: lines[0].dish_id, quantity, mode: "set", ...t.limitArgs() });
   if (!r.ok) return explain(r.data);
   t.state.lastDishId = lines[0].dish_id;
@@ -321,14 +335,73 @@ async function swap(t: Turn, u: Understanding): Promise<string> {
   if (!same && cart.items.length > 1)
     return offer(t, `${cart.restaurant!.name} has nothing that fits, and a different restaurant would mean a new cart. The closest matches:`, found, old.quantity, old.dish_id);
 
-  // Add first, remove second: if the new dish is refused, the user still has the old one.
-  const next = found[0];
+  const spice = u.relativeSpice ? ` (spice ${found[0].spice_level} instead of ${old.spice_level})` : "";
+  return replaceLine(t, old, found[0], same, spice);
+}
+
+/** Add first, remove second: if the new dish is refused, the user still has the old one. */
+async function replaceLine(t: Turn, old: CartView["items"][number], next: Found, same: boolean, note = "") {
   const added = await t.tools.call("add_to_cart", { dish_id: next.dish_id, quantity: old.quantity, replace_cart: !same || undefined, ...t.limitArgs() });
   if (!added.ok) return explain(added.data);
   if (same) await t.tools.call("add_to_cart", { dish_id: old.dish_id, quantity: 0, mode: "set" });
   t.state.lastDishId = next.dish_id;
-  const spice = u.relativeSpice ? ` (spice ${next.spice_level} instead of ${old.spice_level})` : "";
-  return t.preview(t.say(`Swapped ${old.name} for ${next.name}${spice}${same ? "" : ` from ${next.restaurant}`}.`, `${old.name} ki jagah ${next.name}${spice}.`));
+  return t.preview(t.say(`Swapped ${old.name} for ${next.name}${note}${same ? "" : ` from ${next.restaurant}`}.`, `${old.name} ki jagah ${next.name}${note}.`));
+}
+
+/** "Something else", "anything cheaper?": the last request again, without the dishes already suggested. */
+async function another(t: Turn, u: Understanding): Promise<string> {
+  const { state } = t;
+  const cart: CartView = (await t.tools.call("view_cart")).data;
+  const old = cart.items.find((i) => i.dish_id === state.lastDishId) ?? (cart.items.length === 1 ? cart.items[0] : undefined);
+  const saysMore = u.items.length || u.cuisine || u.course || u.minSpice !== undefined || u.maxSpice !== undefined || u.light;
+  const ask = saysMore ? u : state.lastAsk;
+  if (!ask) return order(t, { ...u, kind: "order", unknown: [] });
+
+  const quantity = old?.quantity ?? state.optionQuantity;
+  const price = old?.unit_price ?? Math.min(...state.options.map((o) => o.price));
+  const args = {
+    ...filters(t, { ...ask, maxTotal: u.maxTotal ?? ask.maxTotal }, ask.items[0], quantity), limit: 20,
+    ...(u.cheaper && { sort_by: "price", ...(Number.isFinite(price) && { max_price: price - 1 }) }),
+  };
+  const fresh = (d: any) => exactFirst(flatten(d), undefined, ask.excludeWords).filter((f) => f.dish_id !== old?.dish_id && (u.cheaper || !state.shown.includes(baseName(f.name))));
+  let found: Found[] = [];
+  // Same request first, then the same kind of dish, then anything that suits the user.
+  for (const looser of [{}, { query: undefined, cuisine: undefined, course: ask.items[0] ? courseOf(ask.items[0].words) ?? "main" : ask.course ?? "main" }, { query: undefined, cuisine: undefined, course: "main" }, { query: undefined, cuisine: undefined, course: undefined }]) {
+    const r = await t.tools.call("search_restaurants", { ...args, ...looser });
+    if (r.ok) found = fresh(r.data);
+    if (found.length) break;
+  }
+  if (!found.length) return u.cheaper ? "That's already the cheapest option that suits you." : "I've shown you everything that fits. Want to change the budget, the spice level or the kind of food?";
+  return offer(t, u.cheaper ? "Cheaper options:" : "Here are some others:", found, quantity, old?.dish_id);
+}
+
+async function menu(t: Turn, u: Understanding): Promise<string> {
+  const cart: CartView = (await t.tools.call("view_cart")).data;
+  let id = cart.restaurant?.restaurant_id;
+  if (u.restaurant) {
+    const { exact, similar } = await findRestaurant(u.restaurant, t.profile.city);
+    if (!exact) return `I can't find a restaurant called “${titleCase(u.restaurant)}” in ${t.profile.city}.${similar.length ? ` The closest names are ${similar.map((r) => r.name).join(", ")}.` : ""} Which one should I open?`;
+    id = exact.id;
+  }
+  if (!id) return "Which restaurant's menu would you like to see? You can also just tell me a dish or a cuisine.";
+  const { restaurant, dishes } = (await t.tools.call("get_menu", { restaurant_id: id })).data;
+  if (!restaurant.is_open) return `${restaurant.name} is closed right now, so it can't take orders. Want something similar from another place?`;
+  const ok = dishes.filter((d: any) => d.can_order);
+  if (!ok.length) return `${restaurant.name} has nothing I can order for you. ${dishes[0]?.blocked_reason ? "Everything there conflicts with your profile or your address." : ""} Want me to look elsewhere?`;
+  const found: Found[] = ok.sort((a: any, b: any) => b.rating - a.rating).map((d: any) => ({ dish_id: d.dish_id, name: d.name, price: d.price, spice_level: d.spice_level, eta_minutes: d.eta_minutes, restaurant: restaurant.name, restaurant_id: id!, words: tokenize(baseName(d.name)) }));
+  const left = dishes.length - ok.length;
+  return offer(t, `${restaurant.name} (${restaurant.cuisine}), rated ${restaurant.rating}. ${ok.length} of its ${dishes.length} dishes suit you${left ? `; I've left out ${left} that don't` : ""}. The best rated:`, found, 1, undefined, 6);
+}
+
+async function browse(t: Turn, u: Understanding): Promise<string> {
+  const r = await t.tools.call("search_restaurants", { ...filters(t, u, u.items[0], 1), sort_by: "rating", limit: 20 });
+  if (!r.data.total_restaurants) return `I couldn't find an open place like that in ${t.profile.city}. Want me to try another cuisine?`;
+  const top = [...r.data.restaurants].sort((a: any, b: any) => b.rating - a.rating).slice(0, 5);
+  t.state.options = flatten({ restaurants: top.map((x: any) => ({ ...x, matching_dishes: x.matching_dishes.slice(0, 1) })) }).map(strip);
+  t.state.optionQuantity = 1;
+  t.state.optionReplaces = undefined;
+  t.emit({ type: "options", options: t.state.options });
+  return `The best rated open places for you in ${t.profile.city}:\n${top.map((x: any, i: number) => `${i + 1}. ${x.name}, ${x.cuisine}, rated ${x.rating}. Try ${x.matching_dishes[0].name}, ₹${x.matching_dishes[0].price}`).join("\n")}\nPick a number, or ask for a place's menu.`;
 }
 
 async function emptyCart(t: Turn, cart: CartView) {
@@ -356,11 +429,11 @@ async function checkout(t: Turn) {
   return t.preview(t.say("Here's your order.", "Yeh raha aapka order."));
 }
 
+/** Facts about the cart, followed by the preview again, so the next "yes" clearly answers something. */
 async function question(t: Turn) {
   const cart: CartView = (await t.tools.call("view_cart")).data;
   if (!cart.items.length) return "I can answer that once there's a dish to talk about. What would you like to eat?";
-  return cart.items.map((i) => `${i.name}: spice ${i.spice_level} out of 5, ${i.veg_type === "nonveg" ? "non-veg" : i.veg_type}, ${i.allergens.length ? `contains ${i.allergens.join(", ").replaceAll("_", " ")}` : "no listed allergens"}, ₹${i.unit_price}.`).join("\n")
-    + `\nIt should arrive in about ${cart.eta_minutes} minutes.`;
+  return t.preview(cart.items.map((i) => `${i.quantity} × ${i.name}: spice ${i.spice_level} out of 5, ${i.veg_type === "nonveg" ? "non-veg" : i.veg_type}, ${i.allergens.length ? `contains ${i.allergens.join(", ").replaceAll("_", " ")}` : "no listed allergens"}, ₹${i.line_total}.`).join("\n"));
 }
 
 // ---- after ordering ------------------------------------------------------------------------------------------------
@@ -372,7 +445,7 @@ const STATUS_TEXT: Record<string, string> = {
 
 async function track(t: Turn) {
   const r = await t.tools.call("track_order");
-  if (!r.ok) return r.data.message;
+  if (!r.ok) return (await t.tools.call("view_cart")).data.item_count ? question(t) : r.data.message; // "how long will it take?" before ordering
   t.emit({ type: "order", order: r.data });
   return `Order ${r.data.order_id} from ${r.data.restaurant.name} ${STATUS_TEXT[r.data.status]}.${r.data.can_cancel ? " You can still cancel it." : ""}`;
 }
@@ -387,6 +460,7 @@ export async function cancel(t: Turn) {
 }
 
 async function usual(t: Turn, u: Understanding) {
+  if (u.repeat && !u.restaurant) return repeatLast(t);
   let restaurantId: string | undefined;
   if (u.restaurant) {
     const { exact } = await findRestaurant(u.restaurant, t.profile.city);
@@ -406,6 +480,21 @@ async function usual(t: Turn, u: Understanding) {
   if (!r.ok) return `Your usual is ${fav.name} from ${fav.restaurant_name}, but I can't add it. ${explain(r.data)}`;
   t.state.lastDishId = fav.dish_id;
   return t.preview(t.say(`Your usual: ${fav.name} from ${fav.restaurant_name}. You've ordered it ${fav.times === 1 ? "once" : `${fav.times} times`}.`, `Aapka usual: ${fav.restaurant_name} se ${fav.name}.`));
+}
+
+/** The whole last order again. Every dish is checked again, because the profile or the menu may have changed. */
+async function repeatLast(t: Turn) {
+  const last = await t.tools.call("track_order");
+  if (!last.ok) return "You haven't ordered anything yet, so there's nothing to repeat. What would you like today?";
+  const cart: CartView = (await t.tools.call("view_cart")).data;
+  if (cart.item_count) return `Your cart already has ${describeItems(cart)}. Say “clear the cart” first, then ask me to repeat your last order.`;
+  const skipped: string[] = [];
+  for (const i of last.data.items) {
+    const r = await t.tools.call("add_to_cart", { dish_id: i.dish_id, quantity: i.quantity, mode: "set", ...t.limitArgs() });
+    if (r.ok) t.state.lastDishId = i.dish_id; else skipped.push(`${i.name}: ${explain(r.data)}`);
+  }
+  if (skipped.length === last.data.items.length) return `I can't repeat that order. ${skipped.join(" ")}`;
+  return t.preview(`Your last order from ${last.data.restaurant.name}.${skipped.length ? ` I left out ${skipped.join(" ")}` : ""}`);
 }
 
 // ---- wording -------------------------------------------------------------------------------------------------------

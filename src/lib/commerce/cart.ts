@@ -8,7 +8,7 @@ import { acceptsOrders } from "./hours";
 
 export const HIGH_VALUE_LIMIT = 2000; // above this, an order needs a second confirmation
 const CONFIRMATION_TTL_MS = 10 * 60_000;
-const MAX_PER_DISH = 50;
+export const MAX_PER_DISH = 50;
 
 interface CartRow { user_id: string; restaurant_id: string | null; extra_allergens: string[]; extra_diet: Diet | null; share_code: string | null }
 interface ItemRow extends Dish { quantity: number; added_by: string }

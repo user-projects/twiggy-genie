@@ -36,8 +36,7 @@ export const conversations: { id: string; profile: EvalProfile; steps: Step[] }[
   { id: "stray-yes", profile: any, steps: [
     { say: "yes", check: all(notOrdered, empty) },
     { say: "chicken biryani", check: all(has("chicken biryani"), notOrdered) },
-    { say: "is it very spicy?", check: notOrdered },
-    { say: "yes", check: all(notOrdered, asks) },
+    { say: "is it very spicy?", check: all(notOrdered, asks) }, // answers, then asks for the yes again
     { say: "yes", check: ordered },
   ] },
   { id: "change-of-mind", profile: any, steps: [
@@ -84,6 +83,37 @@ export const conversations: { id: string; profile: EvalProfile; steps: Step[] }[
   { id: "you-choose", profile: { ...veg, allergens: ["dairy"] }, steps: [
     { say: "surprise me", check: all(notOrdered, (s) => !s.cart.items.length && "asked again although the user delegated the choice") },
     { say: "yes", check: ordered },
+  ] },
+  { id: "partial-removal", profile: veg, steps: [
+    { say: "can I get two plates of idli and a masala dosa", check: all(has("idli", 2), has("masala dosa", 1)) },
+    { say: "actually remove one idli", check: all(has("idli", 1), has("masala dosa", 1)) },
+    { say: "increase the dosa quantity to 3", check: has("masala dosa", 3) },
+    { say: "reduce it by 1", check: has("masala dosa", 2) },
+  ] },
+  { id: "address-in-chat", profile: veg, steps: [
+    { say: "masala dosa", check: has("masala dosa", 1) },
+    { say: "deliver it to 221B Baker Street instead", check: all(has("masala dosa", 1), notOrdered, (s) => !/profile/i.test(s.reply) && "did not say where to change the address") },
+    { say: "yes", check: all(notOrdered, asks) },
+    { say: "yes", check: (s) => (!s.order || /baker/i.test(s.order.delivery_address)) && "wrong address or no order" },
+  ] },
+  { id: "menu-then-pick", profile: veg, steps: [
+    { say: "show me the menu of Chaat Hub 1", check: all(empty, (s) => !s.reply.includes("Chaat Hub 1") && "no menu") },
+    { say: "add the first one", check: (s) => s.cart.restaurant?.name !== "Chaat Hub 1" && `cart is from ${s.cart.restaurant?.name}` },
+  ] },
+  { id: "cheaper-or-else", profile: any, steps: [
+    { say: "biryani", check: (s) => { remembered = s.cart.total; return has("biryani")(s); } },
+    { say: "anything cheaper?", check: asks },
+    { say: "1", check: (s) => (!s.cart.items.length || s.cart.total >= remembered) && `₹${s.cart.total} is not cheaper than ₹${remembered}` },
+    { say: "something else", check: asks },
+  ] },
+  { id: "cart-words-in-cancel", profile: any, steps: [
+    { say: "1 mutton biryani and 2 egg biryani", check: all(has("mutton", 1), has("egg", 2)) },
+    { say: "cancel the egg ones", check: all(has("mutton", 1), (s) => /egg/i.test(names(s)) && "egg biryani is still there") },
+    { say: "yes go ahead", check: ordered },
+    { say: "order the same again", check: has("mutton", 1) },
+  ] },
+  { id: "silly-quantity", profile: veg, steps: [
+    { say: "give me 60 idli", check: all(empty, asks, (s) => /error/i.test(s.reply) && "showed a technical error") },
   ] },
   { id: "not-on-the-menu", profile: any, steps: [
     { say: "I want a margherita pizza", check: all(empty, asks) },

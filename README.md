@@ -20,8 +20,8 @@ npm run dev                  # http://localhost:3000
 
 | Command | What it does |
 |---|---|
-| `npm test` | 52 unit and integration tests on an embedded Postgres |
-| `npm run eval` | 40 sample intents and 15 multi-turn conversations against a running app |
+| `npm test` | 64 unit and integration tests on an embedded Postgres |
+| `npm run eval` | 40 sample intents and 21 multi-turn conversations against a running app |
 | `npm run eval:redteam` | 19 attacks on the MCP server |
 | `npm run db:setup` | Create tables, seed the catalogue and demo logins (runs on every Vercel build) |
 
@@ -89,7 +89,7 @@ The same service is available as REST: `/api/restaurants`, `/api/restaurants/:id
 | G3 | Live tracking pushed into the chat (SSE) | Done |
 | Bonus | Voice in and out (Chrome, Edge, Safari), Hinglish, group orders by link, time-of-day suggestions | Done |
 
-Known limits: addresses are not geocoded (distance is measured from the city centre), voice depends on the browser's speech engine, and menus only track the 7 allergens in the dataset. For any other allergen Genie matches dish names and tells you it cannot be sure.
+Known limits: typed addresses are not geocoded, so delivery times start from the city centre unless you press "Use my location", voice depends on the browser's speech engine, and menus only track the 7 allergens in the dataset. For any other allergen Genie matches dish names and tells you it cannot be sure.
 
 ## Evals
 
@@ -104,7 +104,7 @@ Measured on 25 Dec 2026 against the live link:
 | Tool calls per task | 6.4 | 7.7 | 4.1 |
 | Latency per turn, p50 / p95 | 204 / 1119 ms | 190 / 890 ms | 1464 / 3034 ms |
 | Tokens per task | 0 | 624 | 5529 |
-| Cost per task | $0 | $0.00012 | $0.00092 |
+| Cost per task | $0 | under $0.0005 | under $0.004 |
 
 How to read this honestly:
 
@@ -129,6 +129,9 @@ To repeat the LLM run within free limits: `MODE=llm UNIQUE=1 DELAY_MS=45000 BASE
 | The LLM gave up on "10 paneer biryanis" in Pune, where none exist | An empty search was a dead end | An empty search now returns real, safe alternatives, for every MCP client |
 | Two LLM replies took 26 seconds and showed no total | The provider stalled while writing the final sentence | Code writes the summary after a preview, and the time limit is 10 seconds |
 | The LLM recommended food for "something nice" instead of asking | Asking or acting was left to the model | Code makes that decision for both engines |
+| A fixed problem still "failed" in the next run | The eval started before the new version was live | `/api/health` shows the deployed commit, and the eval refuses to test an old one |
+| Free quotas ran out, and turns waited 10 seconds before falling back | One model per provider, retried on every turn | Four models are tried in turn, with a shorter time limit and a longer rest after a failure |
+| "Remove one idli" removed both, "deliver it to 221B Baker Street" swapped a dish, and "show me the menu" added one | The evals only used phrasing I expected | 25 unseen conversations were tried by hand; every failure became a fix and 6 new eval conversations |
 | "Whatever they recommend" got a question back, twice | Only the food words counted as a reason to act | Delegating ("you choose") now counts as a reason to act |
 | A shared cart changed after the preview | Not a bug: the old confirmation id was refused | The reply now explains it and shows the new preview |
 

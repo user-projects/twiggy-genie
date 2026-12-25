@@ -5,7 +5,7 @@ import { AppError } from "./commerce/errors";
 import { CITIES, distanceKm, resolveCity } from "./commerce/geo";
 import { normalizeAllergens } from "./commerce/guardrails";
 import { query, tx } from "./db";
-import { DIETS, type Profile } from "./types";
+import { DIETS, type Diet, type Profile } from "./types";
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -37,8 +37,10 @@ export async function userForToken(token: string | undefined | null): Promise<st
 
 export const revokeToken = (token: string) => query("DELETE FROM tokens WHERE token_hash = $1", [sha256(token)]);
 
+const DIET_ALIASES: Record<string, Diet> = { vegetarian: "veg", eggetarian: "eggetarian", egg: "eggetarian", "non-veg": "nonveg", "non veg": "nonveg", nonvegetarian: "nonveg", "non-vegetarian": "nonveg" };
+
 export const profileSchema = z.object({
-  diet: z.enum(DIETS),
+  diet: z.preprocess((d) => (typeof d === "string" ? DIET_ALIASES[d.trim().toLowerCase()] ?? d.trim().toLowerCase() : d), z.enum(DIETS)),
   allergens: z.array(z.string().max(40)).max(20).default([]),
   city: z.string().max(40),
   address: z.string().trim().max(200).optional(),
