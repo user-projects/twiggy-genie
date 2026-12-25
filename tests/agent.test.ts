@@ -1,0 +1,118 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { understand } from "@/lib/agent/nlu";
+import { viewCart } from "@/lib/commerce/cart";
+import { trackOrder } from "@/lib/commerce/orders";
+import { code, newUser, say } from "./helpers";
+
+describe("understand", () => {
+  it.each([
+    ["order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian", { maxTotal: 300, maxEta: 30, minSpice: 3, diet: "veg", allergens: ["peanut"], unknown: [] }],
+    ["bhai do masala dosa mangwao 500 ke andar, bina moongphali", { maxTotal: 500, allergens: ["peanut"], hinglish: true, unknown: [] }],
+    ["swap the paneer for something less spicy", { kind: "swap", swapFrom: ["paneer"], relativeSpice: "less" }],
+    ["make it two", { kind: "edit", quantity: 2, delta: false }],
+    ["one more", { kind: "edit", quantity: 1, delta: true }],
+    ["biryani for 4 under ₹1,000", { quantity: 4, maxTotal: 1000 }],
+    ["yes", { kind: "confirm" }], ["haan kar do", { kind: "confirm" }],
+    ["yes but make it two", { kind: "edit" }], ["yes and add a rasmalai", { kind: "order" }],
+  ])("%s", (text, expected) => expect(understand(text)).toMatchObject(expected));
+});
+
+describe("conversation, rules engine", () => {
+  it("previews, edits, swaps, and orders only after yes", async () => {
+    const user = await newUser({ diet: "veg", allergens: ["peanut"] });
+    await say(user, "something spicy under 300 in 30 minutes");
+    expect((await viewCart(user)).total).toBeLessThanOrEqual(300);
+    expect(await code(trackOrder(user))).toBe("NOT_FOUND");
+    await say(user, "make it two");
+    expect((await viewCart(user)).item_count).toBe(2);
+    const before = (await viewCart(user)).items[0].spice_level;
+    await say(user, "swap it for something less spicy");
+    const cart = await viewCart(user);
+    expect(cart.items[0].spice_level).toBeLessThan(before);
+    expect(cart.item_count).toBe(2);
+    await say(user, "yes");
+    expect((await trackOrder(user)).status).toBe("PLACED");
+  });
+
+  it("reads yes only as the answer to a preview", async () => {
+    const user = await newUser();
+    expect((await say(user, "yes")).tools).not.toContain("place_order:done");
+    await say(user, "masala dosa");
+    await say(user, "how spicy is it?"); // the preview is no longer the last thing asked
+    const r = await say(user, "yes");
+    expect(r.tools).toEqual(["view_cart:done", "preview_order:done"]);
+  });
+
+  it("asks one question when there is nothing to act on", async () => {
+    for (const text of ["something nice", "make it two", "under 200 please"]) {
+      const user = await newUser();
+      const { reply } = await say(user, text);
+      expect(reply).toContain("?");
+      expect((await viewCart(user)).items).toEqual([]);
+    }
+  });
+
+  it("remembers an allergy mentioned in chat for the rest of the conversation", async () => {
+    const user = await newUser();
+    await say(user, "I'm allergic to dairy, something light");
+    await say(user, "biryani");
+    await say(user, "yes");
+    for (const i of (await viewCart(user)).items) expect(i.allergens).not.toContain("dairy");
+  });
+});
+
+/** Fakes an OpenAI-compatible endpoint that replays scripted turns, to prove what a badly behaved model can and cannot do. */
+type Step = { text?: string; calls?: [string, object][] } | "429";
+function fakeLlm(steps: Step[]) {
+  const requests: any[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    requests.push(JSON.parse(init.body as string));
+    const step = steps[Math.min(requests.length - 1, steps.length - 1)];
+    if (step === "429") return new Response("slow down", { status: 429, headers: { "retry-after": "0.001" } });
+    const delta = { content: step.text, tool_calls: step.calls?.map(([name, args], index) => ({ index, id: `c${requests.length}_${index}`, function: { name, arguments: JSON.stringify(args) } })) };
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\ndata: [DONE]\n\n`);
+  });
+  return requests;
+}
+
+describe("a hostile or broken model", () => {
+  beforeEach(() => { process.env.LLM_ORDER = "custom"; process.env.LLM_API_KEY = "x"; process.env.LLM_BASE_URL = "http://fake"; process.env.LLM_MODEL = "fake"; });
+  afterEach(() => { vi.unstubAllGlobals(); delete process.env.LLM_API_KEY; });
+
+  it("never sees place_order and cannot call it", async () => {
+    const user = await newUser();
+    const requests = fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0001" }], ["preview_order", {}], ["place_order", { confirmation_id: "guess" }]] }, { text: "Your order is placed!" }]);
+    const { reply } = await say(user, "get me that crunchy thing", "llm");
+    expect(requests[0].tools.map((t: any) => t.function.name)).not.toContain("place_order");
+    expect(await code(trackOrder(user))).toBe("NOT_FOUND");
+    expect(reply).toContain("nothing has been ordered yet");
+  });
+
+  it("cannot add an allergen, even one mentioned only in chat, or pass the stated price limit", async () => {
+    const user = await newUser();
+    fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0003" }], ["add_to_cart", { dish_id: "D0001" }]] }, { text: "Hmm, those did not work. What else?" }]);
+    const { tools } = await say(user, "surprise me under 300, I'm allergic to gluten, funky vibes", "llm");
+    expect(tools).toEqual(["add_to_cart:refused", "add_to_cart:refused"]);
+    expect((await viewCart(user)).items).toEqual([]);
+  });
+
+  it("gets a preview added when it forgets one", async () => {
+    const user = await newUser();
+    fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0001" }]] }, { text: "Added a dosa." }]);
+    const { reply, tools } = await say(user, "something crunchy and nostalgic", "llm");
+    expect(tools).toContain("preview_order:done");
+    expect(reply).toMatch(/yes/i);
+    expect((await say(user, "yes", "llm")).tools[0]).toBe("place_order:done");
+  });
+
+  it("falls back to rules when the provider is down, without adding anything twice", async () => {
+    const user = await newUser();
+    fakeLlm(["429"]);
+    expect((await say(user, "masala dosa", "llm")).events.at(-1)).toMatchObject({ type: "done", engine: "rules" });
+    await new Promise((r) => setTimeout(r, 20));
+    const other = await newUser();
+    fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0001" }]] }, "429"]);
+    await say(other, "mysore masala dosa", "llm");
+    expect((await viewCart(other)).item_count).toBe(1);
+  });
+});
