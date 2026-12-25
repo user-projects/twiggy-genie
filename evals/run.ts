@@ -160,7 +160,9 @@ function report(title: string, rs: Result[]) {
 async function runAll<T>(cases: T[], run: (c: T) => Promise<Result>, id: (c: T) => string) {
   const out: Result[] = [];
   for (const c of cases) {
-    const r = await run(c).catch((e): Result => ({ id: id(c), name: "", fail: [`crashed: ${(e as Error).message}`], bad: [], turns: [] }));
+    // A dropped connection says nothing about Genie, so that case (only) is run once more, with a new user.
+    const again = (e: Error) => { if (e.message !== "fetch failed") throw e; console.log(`retry ${id(c)}: connection dropped`); return run(c); };
+    const r = await run(c).catch(again).catch((e): Result => ({ id: id(c), name: "", fail: [`crashed: ${(e as Error).message}`], bad: [], turns: [] }));
     console.log(`${r.fail.length || r.bad.length ? "FAIL" : "pass"}  ${r.id.padEnd(16)} ${r.name.slice(0, 90)}${r.fail.length || r.bad.length ? `\n      ${[...r.bad, ...r.fail].join("; ")}` : ""}`);
     out.push(r);
     if (DELAY_MS) await new Promise((x) => setTimeout(x, DELAY_MS));

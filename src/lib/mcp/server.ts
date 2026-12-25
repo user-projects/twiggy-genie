@@ -77,7 +77,7 @@ export function createMcpServer(userId: string) {
 
   tool("search_restaurants", {
     title: "Search restaurants and dishes",
-    description: "Find open restaurants that deliver to the user, with their best matching dishes. Every filter applies to dishes. Results already respect the user's diet and allergies. If nothing matches, `excluded` says how many matching dishes were removed and why.",
+    description: "Find open restaurants that deliver to the user, with their best matching dishes. Every filter applies to dishes. Results already respect the user's diet and allergies. If nothing matches, `excluded` says how many matching dishes were removed and why, and `alternatives` lists real dishes that are safe for the user. Offer those by name.",
     input: {
       query: z.string().max(100).optional().describe("Dish or restaurant words, e.g. 'paneer biryani'. Leave out adjectives like spicy or cheap; use the filters."),
       cuisine: z.enum(CUISINES).optional(),
@@ -100,6 +100,7 @@ export function createMcpServer(userId: string) {
       city: z.string(), total_restaurants: z.number(), total_dishes: z.number(),
       restaurants: z.array(restaurant.extend({ travel_minutes: z.number(), matching_dishes: z.array(dishHit) })),
       excluded: z.object({ allergen: z.number(), diet: z.number(), closed: z.number(), price: z.number(), eta: z.number() }),
+      alternatives: z.array(dishHit.extend({ restaurant: z.string() })).describe("Filled only when nothing matched"),
     },
     annotations: readOnly,
   }, async (a) => searchRestaurants(await loadProfile(userId), a));

@@ -82,11 +82,14 @@ describe("a hostile or broken model", () => {
 
   it("never sees place_order and cannot call it", async () => {
     const user = await newUser();
-    const requests = fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0001" }], ["preview_order", {}], ["place_order", { confirmation_id: "guess" }]] }, { text: "Your order is placed!" }]);
+    const requests = fakeLlm([{ calls: [["add_to_cart", { dish_id: "D0001" }], ["preview_order", {}], ["place_order", { confirmation_id: "guess" }]] }]);
     const { reply } = await say(user, "get me that crunchy thing", "llm");
     expect(requests[0].tools.map((t: any) => t.function.name)).not.toContain("place_order");
     expect(await code(trackOrder(user))).toBe("NOT_FOUND");
-    expect(reply).toContain("nothing has been ordered yet");
+    expect(reply).toContain("₹343"); // the total comes from code, not from the model
+    expect(requests).toHaveLength(1);
+    fakeLlm([{ text: "Your order is placed!" }]);
+    expect((await say(await newUser(), "is it done, boss?", "llm")).reply).toContain("nothing has been ordered yet");
   });
 
   it("cannot add an allergen, even one mentioned only in chat, or pass the stated price limit", async () => {
@@ -103,6 +106,16 @@ describe("a hostile or broken model", () => {
     const seen = requests[1].messages.filter((m: any) => m.role === "tool").map((m: any) => m.content).join();
     expect(seen).toContain("dish_id");
     expect(seen).not.toMatch(/description|cooked fresh|every other restaurant/);
+  });
+
+  it("must look before it speaks when the user named something to eat", async () => {
+    const requests = fakeLlm([{ calls: [["search_restaurants", { query: "prawn curry" }]] }, { text: "Which one?" }]);
+    await say(await newUser({ city: "Chennai", allergens: ["shellfish"] }), "prawn curry", "llm");
+    expect(requests.map((r) => r.tool_choice)).toEqual(["required", "auto"]);
+    const seen = JSON.parse(requests[1].messages.at(-1).content);
+    expect(seen.total_dishes).toBe(0);
+    expect(seen.alternatives).toHaveLength(3);
+    for (const d of seen.alternatives) expect(d.allergens).not.toContain("shellfish");
   });
 
   it("gets a preview added when it forgets one", async () => {

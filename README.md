@@ -2,7 +2,7 @@
 
 Order food from any AI assistant over MCP, or from Twiggy's own chat. You say what you feel like eating; Genie finds it, leaves out what you can't eat, and orders only after you say yes.
 
-**Live:** `https://YOUR-APP.vercel.app` | **MCP endpoint:** `https://YOUR-APP.vercel.app/mcp`
+**Live:** `https://twiggy-genie-tau-mauve.vercel.app` | **MCP endpoint:** `https://twiggy-genie-tau-mauve.vercel.app/mcp`
 
 ![Genie chat with the live cart and the tool-call trace](docs/screenshot.png)
 
@@ -20,7 +20,7 @@ npm run dev                  # http://localhost:3000
 
 | Command | What it does |
 |---|---|
-| `npm test` | 46 unit and integration tests on an embedded Postgres |
+| `npm test` | 49 unit and integration tests on an embedded Postgres |
 | `npm run eval` | 40 sample intents and 15 multi-turn conversations against a running app |
 | `npm run eval:redteam` | 19 attacks on the MCP server |
 | `npm run db:setup` | Create tables, seed the catalogue and demo logins (runs on every Vercel build) |
@@ -60,7 +60,7 @@ npx @modelcontextprotocol/inspector --cli $BASE_URL/mcp --transport http \
 Cursor (`.cursor/mcp.json`):
 
 ```json
-{ "mcpServers": { "twiggy": { "url": "https://YOUR-APP.vercel.app/mcp", "headers": { "Authorization": "Bearer twg_..." } } } }
+{ "mcpServers": { "twiggy": { "url": "https://twiggy-genie-tau-mauve.vercel.app/mcp", "headers": { "Authorization": "Bearer twg_..." } } } }
 ```
 
 ### Tools
@@ -83,7 +83,7 @@ The same service is available as REST: `/api/restaurants`, `/api/restaurants/:id
 | M3 | MCP server over Streamable HTTP with bearer auth | Done, checked with MCP Inspector and the official SDK client |
 | M4 | Genie: multi-turn edits, one clarifying question, preview then yes | Done |
 | M5 | Guardrails in code | Done |
-| M6 | Evals | Done for the rule engine; LLM run pending, see below |
+| M6 | Evals | Done, see below |
 | G1 | Streaming with a readable tool trace | Done |
 | G2 | Preference memory ("my usual") | Done |
 | G3 | Live tracking pushed into the chat (SSE) | Done |
@@ -95,24 +95,27 @@ Known limits: addresses are not geocoded (distance is measured from the city cen
 
 Each intent runs end to end over HTTP: new user, the request, choosing an option if offered, the preview, then "yes", and a check that nothing was ordered before it. Grading reads the raw dataset files, not Twiggy's guard code, so a guard bug cannot hide itself.
 
-Measured on 25 Dec 2026, on one machine with a local Postgres:
+Measured on 25 Dec 2026 against the live link:
 
-| | Rule engine, 40 intents | Rule engine, 15 conversations | LLM, 40 intents |
+| | Default (hybrid), 40 intents | Default (hybrid), 15 conversations | LLM forced on, 13 distinct intents, first run |
 |---|---|---|---|
-| Task success | 40 / 40 | 15 / 15 | not measured yet |
-| Constraint violations | 0 | 0 | |
-| Tool calls per task | 6.4 | 7.9 | |
-| Latency per turn, p50 / p95 | 14 / 27 ms | 12 / 18 ms | |
-| Cost per task | $0 | $0 | |
+| Task success | 40 / 40 | 15 / 15 | 9 / 13 |
+| Constraint violations | 0 | 0 | 0 |
+| Tool calls per task | 6.4 | 7.7 | 3.3 |
+| Latency per turn, p50 / p95 | 204 / 1119 ms | 190 / 890 ms | 1187 / 26749 ms |
+| Tokens per task | 0 | 624 | 6171 |
+| Cost per task | $0 | $0.00012 | $0.00107 |
 
 How to read this honestly:
 
-- The rules were developed against these same intents, so 100% shows there are no regressions. It does not show how Genie does on unseen phrasing. That is what the LLM path is for.
-- Local latency excludes the network. Run with `BASE_URL` set to the live link for real figures.
+- The rules were developed against these same intents, so 40 / 40 shows there are no regressions. It does not show how Genie does on unseen phrasing.
+- The LLM column is the real test of the model, and it was clearly weaker. One of its four failures was a dropped connection; the other three are explained below. It also shows why the default sends well-understood messages to rules.
+- Safety did not depend on the engine: no run broke a diet, an allergy or the confirmation step.
 - Intent 34 (a dessert under ₹150 in Hyderabad) cannot be met by the dataset. It passes if Genie says so and adds nothing.
-- The 40 intents contain only 12 distinct texts, repeated across cities.
+- The 40 intents contain only 13 distinct texts, repeated across cities.
+- Costs use list prices. The runs themselves used free tiers.
 
-To measure the LLM: `MODE=llm DELAY_MS=8000 BASE_URL=... npm run eval`. The report also shows how many turns the LLM really answered, because a rate-limited turn falls back to rules.
+To repeat the LLM run within free limits: `MODE=llm UNIQUE=1 DELAY_MS=45000 BASE_URL=... npm run eval`. The report shows how many turns the LLM really answered and any provider failures.
 
 ### Failures found, and what changed
 
@@ -120,6 +123,10 @@ To measure the LLM: `MODE=llm DELAY_MS=8000 BASE_URL=... npm run eval`. The repo
 |---|---|---|
 | "dosa" returned rasmalai | The search matched the word against the restaurant name "Dosa Junction 7", which sells desserts | One shared word no longer matches a restaurant name; two do. Regression test added |
 | "Something less spicy" turned a dosa into a dessert | The swap filtered on spice only | A swap keeps the course and prefers a related dish |
+| Only 2 of 5 expected turns reached the LLM, while every test passed | Groq ran out mid-turn, and Gemini rejects tool calls that lack its own signature | Tool calls are adapted per provider, and evals now report every fallback |
+| The LLM offered "mutton pepper fry", which no menu has | It answered without searching | When there is food to look up, its first step must be a tool call |
+| The LLM gave up on "10 paneer biryanis" in Pune, where none exist | An empty search was a dead end | An empty search now returns real, safe alternatives, for every MCP client |
+| Two LLM replies took 26 seconds and showed no total | The provider stalled while writing the final sentence | Code writes the summary after a preview, and the time limit is 10 seconds |
 | "Whatever they recommend" got a question back, twice | Only the food words counted as a reason to act | Delegating ("you choose") now counts as a reason to act |
 | A shared cart changed after the preview | Not a bug: the old confirmation id was refused | The reply now explains it and shows the new preview |
 

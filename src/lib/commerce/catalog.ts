@@ -58,7 +58,7 @@ export interface DishHit {
 const QUERY_NOISE = new Set(
   "a an the some something anything food dish item order get me i want with for and or please from in of best good cheap nice tasty hot mild light jain friendly under lunch dinner spicy veg vegetarian free".split(" "));
 
-export async function searchRestaurants(profile: Profile, input: SearchInput) {
+async function search(profile: Profile, input: SearchInput) {
   const { restaurants, menus } = await catalog();
   // Agents often put adjectives in `query` despite the schema. Honour the ones that are really filters.
   const raw = tokenize(input.query ?? "");
@@ -119,6 +119,31 @@ export async function searchRestaurants(profile: Profile, input: SearchInput) {
     })),
     excluded,
   };
+}
+
+/**
+ * An empty result is a dead end for an agent, and dead ends are where models start inventing dishes. So it comes with
+ * up to three real, safe, orderable dishes instead. Taste is relaxed first, then price. Diet and allergens never are.
+ */
+export async function searchRestaurants(profile: Profile, input: SearchInput) {
+  const result = await search(profile, input);
+  const alternatives: (DishHit & { restaurant: string })[] = [];
+  if (!result.total_dishes) {
+    const safe = { diet: input.diet, veg_only: input.veg_only, avoid_allergens: input.avoid_allergens, limit: 5 };
+    const words = tokenize(input.query ?? "").filter((w) => !QUERY_NOISE.has(w) && !/^\d+$/.test(w)).reverse();
+    const course = input.course ?? "main";
+    const steps: SearchInput[] = [
+      ...(words.length > 1 ? words.map((query) => ({ query, max_price: input.max_price })) : []),
+      { course, max_price: input.max_price }, { max_price: input.max_price }, { sort_by: "price" },
+    ];
+    for (const step of steps) {
+      for (const r of (await search(profile, { ...step, ...safe })).restaurants)
+        for (const d of r.matching_dishes)
+          if (alternatives.length < 3 && !alternatives.some((a) => baseName(a.name) === baseName(d.name))) alternatives.push({ ...d, restaurant: r.name });
+      if (alternatives.length === 3) break;
+    }
+  }
+  return { ...result, alternatives };
 }
 
 const toHit = (d: Dish, eta: number): DishHit => ({
